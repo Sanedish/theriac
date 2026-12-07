@@ -355,24 +355,24 @@ def _known_paths(name):
         found = glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "**", "bin", exe),
                           recursive=True)
         found.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
-        # unpacked release zips: C:\ffmpeg-8.1.1\ffmpeg-8.1.1-full_build\bin, C:\ffmpeg\bin, Program Files\ffmpeg*
-        unpacked = sorted(set(glob.glob(os.path.join("C:\\", "ffmpeg*", "bin", exe))
-                              + glob.glob(os.path.join("C:\\", "ffmpeg*", "*", "bin", exe))
-                              + [g for p in pf for g in glob.glob(os.path.join(p, "ffmpeg*", "bin", exe))
-                                 + glob.glob(os.path.join(p, "ffmpeg*", "*", "bin", exe))]),
+        # unpacked release zips, only under Program Files: any signed-in account may create folders in the root
+        # of C:\, so a C:\ffmpeg* build would be someone else's program run as this account. A zip unpacked
+        # elsewhere is used when media.tools.ffmpeg names it.
+        unpacked = sorted(set(g for p in pf for g in glob.glob(os.path.join(p, "ffmpeg*", "bin", exe))
+                              + glob.glob(os.path.join(p, "ffmpeg*", "*", "bin", exe))),
                           key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
-        return found + [os.path.join(local, "Microsoft", "WinGet", "Links", exe), os.path.join(r"C:\ffmpeg\bin", exe)] \
+        return found + [os.path.join(local, "Microsoft", "WinGet", "Links", exe)] \
             + [os.path.join(p, "ffmpeg", "bin", exe) for p in pf] + unpacked \
-            + [os.path.join(pdata, "chocolatey", "bin", exe),
-               os.path.join(os.path.expanduser("~"), "scoop", "apps", "ffmpeg", "current", "bin", exe)]
+            + [os.path.join(os.path.expanduser("~"), "scoop", "apps", "ffmpeg", "current", "bin", exe)]
+        # (no ProgramData\chocolatey\bin: any account may create that folder while Chocolatey is not installed,
+        # and an installed Chocolatey puts its bin folder on PATH anyway)
     if name == "mpcmdrun":
         plat = glob.glob(os.path.join(pdata, "Microsoft", "Windows Defender", "Platform", "*", "MpCmdRun.exe"))
         plat.sort(key=_version_key, reverse=True)
         return plat + [os.path.join(pf[0], "Windows Defender", "MpCmdRun.exe")]
     if name in ("clamscan", "clamdscan"):
         exe = name + ".exe"
-        return ([os.path.join(p, d, exe) for p in pf for d in ("ClamAV", "ClamAV-x64")]
-                + [os.path.join(r"C:\ClamAV", exe)])
+        return [os.path.join(p, d, exe) for p in pf for d in ("ClamAV", "ClamAV-x64")]   # never C:\ClamAV (see ffmpeg)
     return []
 
 

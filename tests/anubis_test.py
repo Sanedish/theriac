@@ -252,6 +252,10 @@ def tries(**kw):
     except anubis.BotError as e:
         return str(e)
 good = "sha256:" + hashlib.sha256(data).hexdigest()
+out["pins"] = all(k.startswith("anubis-%s-" % anubis.TESTED) and len(v) == 64 for k, v in anubis.PINNED.items())
+# a release asset swapped on GitHub: file and GitHub's digest agree with each other, not with the pinned checksum
+out["swapped"] = tries(digest=good)
+anubis.PINNED[anubis.asset_name()] = good[7:]  # from here on the fake archive is the pinned release
 out["wrong"] = tries(digest="sha256:" + "0" * 64)
 out["nodigest"] = tries(digest=None)
 out["big"] = tries(digest=good, size=anubis.MAX_DOWNLOAD + 1)
@@ -294,8 +298,11 @@ def part_install(root):
     check("error" not in r, "install: the test script ran", r.get("error"))
     check("checksum" in (r.get("wrong") or "") and "checksum" in (r.get("nodigest") or "") and r.get("big") is not None,
           "install: a wrong checksum, a missing checksum and an oversize file are refused", r)
+    check("pinned" in (r.get("swapped") or ""), "install: a release asset that differs from the pinned checksum is refused, "
+          "even when GitHub's digest agrees with it", r.get("swapped"))
+    check(r.get("pins") is True, "install: every pinned checksum belongs to the tested release", r.get("pins"))
     check(r.get("after_refusals") == [], "install: a refused download leaves nothing behind", r.get("after_refusals"))
-    check(r.get("ok") is None and r.get("saved"), "install: a download matching GitHub's checksum is installed and its path saved", r.get("ok"))
+    check(r.get("ok") is None and r.get("saved"), "install: a download matching the pinned checksum is installed and its path saved", r.get("ok"))
     check(r.get("files") == (["LICENSE", "anubis.exe"] if os.name == "nt" else ["LICENSE", "anubis"]),
           "install: only the program and its licence are unpacked (not the other files, not ../ paths)", r.get("files"))
     check(r.get("licence") == "MIT TEXT", "install: the licence goes along", r.get("licence"))

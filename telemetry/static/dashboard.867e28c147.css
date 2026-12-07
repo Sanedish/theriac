@@ -1,4 +1,4 @@
-/* Statistics dashboard. Loaded after Corium's design tokens and palettes.
+/* Statistics dashboard. Loaded after Theriac's design tokens and palettes.
    Everything is sized in rem. Below the "wide" breakpoint 1rem = 16px and the page is the familiar
    scrolling column. In wide mode (any landscape window from 4:3 up, i.e. every 16:9 screen) the root
    font size tracks the viewport, so the whole dashboard is laid out on a true 16:9 stage that fills the
@@ -262,7 +262,7 @@ footer #updated { text-align: right; white-space: nowrap; }
   .status.bad i, .pulse { animation: none; }
 }
 
-/* Optional Corium public page watermark */
+/* Optional Theriac public page watermark */
 .cm-wm{position:fixed;left:12px;bottom:10px;z-index:2147483000;font:400 10.5px/1.35 ui-monospace,"SFMono-Regular",Consolas,monospace;color:rgba(255,255,255,.78);user-select:none;pointer-events:auto}
 .cm-wm *{box-sizing:border-box}
 .cm-wm-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 8px 3px 5px;border-radius:999px;background:rgba(10,10,13,.42);border:1px solid rgba(255,255,255,.07);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:.32;transition:opacity .2s ease,background .2s ease,border-color .2s ease,transform .2s ease;cursor:help;color:rgba(255,255,255,.82);text-decoration:none}

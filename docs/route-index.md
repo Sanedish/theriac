@@ -1,4 +1,4 @@
-# Corium HTTP route index
+# Theriac HTTP route index
 
 Use this reference to review the authorization expected for each route in the current source checkout. The dashboard tables cover built-in handlers, including delegated design and media routes. The listener tables identify routes served outside the dashboard. Public mounts, reverse proxy paths, and third-party routes depend on the deployment.
 
@@ -9,7 +9,7 @@ Use this reference to review the authorization expected for each route in the cu
 - **Zone** means that members also need the appropriate grant at the affected logical and resolved storage paths. **Whole-drive zone** requires a grant rooted at the drive. Upload sessions and pending ZIP downloads have additional scope checks.
 - Dashboard session writes generally require the same-origin CSRF checks and the `X-Strata: 1` header. The sign-in, setup, enrollment, and privacy forms have their own origin checks.
 - Dashboard Bearer keys are instance-level credentials. They authenticate as `api:<name>`, are restricted to the local network outside the public dashboard host, and are exempt from the central account capability and zone checks. Handler-specific checks still apply. The optional CORS password has a separate identity and the central gate denies owner-only capabilities for that identity.
-- A member authenticates through the dashboard sign-in flow and receives a session cookie. Corium has no member-scoped Bearer key. An enrollment token is for account setup. See [auth.py](../auth.py), [accounts.py](../accounts.py), and [strata.py](../strata.py).
+- A member authenticates through the dashboard sign-in flow and receives a session cookie. Theriac has no member-scoped Bearer key. An enrollment token is for account setup. See [auth.py](../auth.py), [accounts.py](../accounts.py), and [strata.py](../strata.py).
 
 ## Dashboard entry points
 

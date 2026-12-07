@@ -1,11 +1,11 @@
-"""Corium Media - Caddy rendering for the CDN site (media/DESIGN.md sections 4-6, 11-13).
+"""Theriac Media - Caddy rendering for the CDN site (media/DESIGN.md sections 4-6, 11-13).
 
 All media-specific Caddyfile rendering lives here; rules.py only has tiny guarded hooks that go through
 rules.media() -> hook() below. Everything is a no-op unless CFG["media"]["enabled"] is on, so with media off
 render() is byte-for-byte what it was before this module existed.
 
-Rendering (each writes into the CDN site's `route { }` at depth 2, same conventions as rules.py):
-  render_prologue(o)                       step 0: strip client-supplied internal headers
+Rendering (each writes into the CDN site's `route { }` at depth 2, same conventions as rules.py; step 0, stripping
+client-supplied X-Strata-* request headers, is rules.render()'s own, so it holds with media off too):
   render_file_policy(o, mounts, allows)    step 4: dangerous -> 404, unknown type -> 403, SVG CSP
   render_media_routes(o, m, up, db) -> bool  step 5: media variants (+ negotiation in redirect mode); True = skip @tf
   render_gate(o, fmounts)                  steps 6-7: scan gate (forward_auth /_scan) + large-file lane
@@ -52,7 +52,7 @@ VIDEO_STREAM_EXPR = ('{query.video} in ["play", "timeline", "part", "stop", "sig
                      '{path}.matches("(?i)[.](mp4|m4v|mov|mkv|avi|wmv|flv|webm)$")')
 # videos offered as WebM, and to which players: the same test as media_edge's Cloudflare rule (mkv/avi/wmv/flv are
 # downloads; Safari and iOS browsers get the original)
-NEG_VID_RX = "mp4|m4v|mov"
+NEG_VID_RX = "mp4|m4v|mov|mkv|avi|wmv|flv"   # video.favor_compressed: every source a variant is built from
 VIDEO_PLAYER_UA = "(?i)(chrome|firefox)/"
 VIDEO_PLAYER_NOT = "(?i)(crios|fxios)"
 
@@ -72,9 +72,6 @@ CATEGORY_EXT = {
     "3d": "blend blend1 fbx obj glb gltf stl ply 3ds dae usd usdz",
 }
 
-# request headers only Caddy may set (DESIGN 4 step 0); the admin token is stripped too (defence in depth)
-INTERNAL_HEADERS = ("X-Strata-Lane", "X-Strata-Throttle", "X-Strata-Negotiate", "X-Strata-Mount", "X-Strata-Cache",
-                    "X-Strata-Edge-Cache", "X-Strata-Admin-Token")
 # media answer headers -> response headers (canonical Go spelling, see the module docstring)
 COPY_HEADERS = (("Cache-Control", "X-Strata-Cache-Control"), ("Cloudflare-CDN-Cache-Control", "X-Strata-Cdn-Cache-Control"),
                 ("Content-Disposition", "X-Strata-Disposition"), ("X-Strata-Media", "X-Strata-Media"),
@@ -113,6 +110,12 @@ def video_format():
     """media.video.format: "webm" (AV1/VP9, Chrome/Firefox players only) or "mp4" (H.264, every client)."""
     f = (_m().get("video") or {}).get("format")
     return f if f in ("webm", "mp4") else "webm"
+
+
+def video_favor():
+    """media.video.favor_compressed (default on, video on): query-less video URLs forward to ?transco=<format>."""
+    v = _m().get("video") or {}
+    return bool(v.get("enabled", True) and v.get("favor_compressed", True))
 
 
 def video_strategy():
@@ -226,12 +229,6 @@ def _policy_blocks(mounts):
 
 # ---------------------------------------------------------------- rendering
 
-def render_prologue(o):
-    """Step 0, first lines inside `route { }`: a client can never inject a lane / mount / cache / negotiate decision."""
-    for h in INTERNAL_HEADERS:
-        o.add(2, "request_header -%s" % h)
-
-
 def render_file_policy(o, mounts, allows):
     """Step 4 (after short links, before link modifiers): per block of files-mount hosts, dangerous names /
     extensions / NTFS aliases -> 404 (like "hide"), not a known-safe type -> 403, and the SVG CSP header. `allow`
@@ -244,7 +241,7 @@ def render_file_policy(o, mounts, allows):
     on = bool(fp.get("enabled"))
     dang, safe = dangerous_regex(fp), safe_regex(fp)
     if on:
-        o.add(2, "# file policy (Corium Media): dangerous -> 404, unknown type -> 403")
+        o.add(2, "# file policy (Theriac Media): dangerous -> 404, unknown type -> 403")
     for b in blocks:
         mine = [a for a in allows if not a.get("mount") or a["mount"] in b["ids"]]
         if on and dang:
@@ -336,12 +333,15 @@ def render_media_routes(o, m, up, db=None, negotiation=None):
                  edge mode     -> every such request *with* a query (Cloudflare rewrites query-less ones before its
                                   cache, but its rules cannot add _v to a URL that already has one: ?w=, ?t=, ?v=)
                  media answers 302 ?[w=<rung>&]_v=avif|webp|orig by Accept (private, no-store, Vary: Accept).
-      `@nvid<id>` edge or redirect mode, video on: a query-less mp4/m4v/mov -> 302 ?_v=<video.format> (what the edge rule
-                 does in edge mode). WebM: only for a <video> element in Chrome / Firefox; MP4: every client.
-                 media answers ?_v=orig until the variant exists.
-      `@mv<id>`  media extension AND (`_v` in avif|webp|webm|mp4 OR any of w/h/fm/q/fit): the variant itself.
+      `@nvid<id>` video.favor_compressed ("Always favor compressed"), any negotiation mode: a query-less video
+                 (mp4 m4v mov mkv avi wmv flv) -> 302 ?transco=<video.format>, a visible forward to its compressed
+                 version (the edge rewrites no video). WebM: only for a <video> element in Chrome / Firefox; MP4:
+                 every client. Any query opts out (?nocompress, ?raw=1, ?dl=1, ?_v=orig ...).
+                 media answers ?transco= with 302 ?_v=orig until the variant exists.
+      `@mv<id>`  media extension AND (`_v` / `transco` in webm|mp4, `_v` in avif|webp, OR any of w/h/fm/q/fit):
+                 the variant itself.
     In edge mode the canonical original additionally gets `Vary: Accept` (Cloudflare rewrote it by Accept).
-    Returns True so render() skips the old @tf block (explicit ?w= now goes to media); ?ver= stays on Corium
+    Returns True so render() skips the old @tf block (explicit ?w= now goes to media); ?ver= stays on Theriac
     Transform. `?_v=orig` alone is deliberately not matched: gate + drive serve the untouched original."""
     import rules
     if not m.get("transforms"):
@@ -371,7 +371,7 @@ def render_media_routes(o, m, up, db=None, negotiation=None):
         # media answers 302 / 403 / 503 (or the original for Cache-Control: no-transform); the accel/orig blocks
         # are a safety net so an empty 200 never leaks
         _media_proxy(o, n, m, up, ["header_up X-Strata-Negotiate 1"])
-    if mode in ("redirect", "edge") and strategy in ("complete", "background"):
+    if video_favor() and strategy in ("complete", "background"):
         n = o.name("nvid%d" % m["id"])
         conds = [rules.host_cond(m["hosts"])] + pc + [
             "path_regexp %s %s" % (n, rules.bq("(?i)\\.(%s)$" % NEG_VID_RX)),
@@ -392,6 +392,7 @@ def render_media_routes(o, m, up, db=None, negotiation=None):
         "path_regexp %s %s" % (n, rules.bq("(?i)\\.(%s)$" % MEDIA_EXT_RX)),
         "expression %s" % rules.bq(
             '{query._v} == "avif" || {query._v} == "webp" || {query._v} == "webm" || {query._v} == "mp4" || '
+            '{query.transco} == "webm" || {query.transco} == "mp4" || '
             '{query.w} != "" || {query.h} != "" || {query.fm} != "" || {query.f} != "" || {query.q} != "" || {query.fit} != ""')])
     _media_proxy(o, n, m, up)
     return True
@@ -407,7 +408,7 @@ def render_gate(o, fmounts):
     fm = [m for m in fmounts if m["kind"] == "files" and m.get("enabled", 1)]
     if not gate.get("enabled") or not rx or not fm:
         return
-    o.add(2, "# scan gate + large-file lane (Corium Media)")
+    o.add(2, "# scan gate + large-file lane (Theriac Media)")
     for m in fm:
         hc = rules.host_cond(m["hosts"])
         pc = ([] if m["prefix"] == "/" else ["path " + rules.bq(m["prefix"] + "/*")]) + rules.stack_cond(m)
@@ -435,7 +436,7 @@ def render_gate(o, fmounts):
             o.add(2, "}")
 
 
-_RENDER = {"prologue": render_prologue, "file_policy": render_file_policy, "media_routes": render_media_routes,
+_RENDER = {"file_policy": render_file_policy, "media_routes": render_media_routes,
            "gate": render_gate}
 
 
@@ -514,7 +515,7 @@ def variant_urls(url):
     if ext in NEG_IMG:
         return [path + "?_v=avif", path + "?_v=webp", path + "?_v=orig"]
     if ext in VIDEO_EXT:
-        return [path + "?_v=webm", path + "?_v=mp4", path + "?_v=orig"]
+        return [path + "?_v=webm", path + "?_v=mp4", path + "?_v=orig", path + "?transco=webm", path + "?transco=mp4"]
     return []
 
 

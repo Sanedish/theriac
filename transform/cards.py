@@ -1,4 +1,4 @@
-"""Corium link-preview cards for everything that isn't audio (audiocard.py draws those, and lends its fonts here).
+"""Theriac link-preview cards for everything that isn't audio (audiocard.py draws those, and lends its fonts here).
 
 Each kind has its own look, so a link says what it is before anyone reads it:
 
@@ -138,7 +138,7 @@ def rule_filter(base, hide, allow):
 
 
 def gate_filter(url, mount, base, ext_rx):
-    """servable(name) for the pictures of the folder at URL path base: a picture whose extension Corium Media's scan
+    """servable(name) for the pictures of the folder at URL path base: a picture whose extension Theriac Media's scan
     gate covers (ext_rx) is drawn only if the gate answers 200 for it - held (403), pending (503), an error or no
     answer all mean no. url: media's /_scan; None when the gate is off."""
     import urllib.error
@@ -417,7 +417,7 @@ def new(bg):
 
 
 def logo(side):
-    """The site's logo as a rounded square: <home>/brand.png (Settings › Appearance › Branding), else Corium's."""
+    """The site's logo as a rounded square: <home>/brand.png (Settings › Appearance › Branding), else Theriac's."""
     from PIL import Image, ImageOps
     import instance
     for p in (instance.home("brand.png"), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static", "brand-icon.png")):
@@ -477,12 +477,6 @@ def icon_clock(d, x, y, s, col):
 
 def icon_dot(d, x, y, s, col):
     d.ellipse((x + s * 0.15, y + s * 0.15, x + s * 0.85, y + s * 0.85), fill=col)
-
-
-def icon_pages(d, x, y, s, col):
-    w = max(2, int(s * 0.1))
-    d.rectangle((x + s * 0.3, y + s * 0.05, x + s * 0.95, y + s * 0.75), outline=col, width=w)
-    d.rectangle((x + s * 0.05, y + s * 0.25, x + s * 0.7, y + s * 0.95), outline=col, width=w)
 
 
 def stat_row(d, x, y, items, value_fill, label_fill, gap):

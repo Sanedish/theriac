@@ -43,8 +43,9 @@ import rules  # noqa: E402
 import media_rules  # noqa: E402
 
 CADDY = os.environ.get("STRATA_CADDY") or shutil.which("caddy") or "caddy"
-SITE_PORT, HTTP_PORT, HTTPS_PORT, MEDIA_PORT, TF_PORT = 18380, 18381, 18382, 18384, 18385
-ADMIN = "localhost:2098"
+_OFF = int(os.environ.get("STRATA_TEST_OFFSET", "0"))  # see tests/testenv.py
+SITE_PORT, HTTP_PORT, HTTPS_PORT, MEDIA_PORT, TF_PORT = (p + _OFF for p in (18380, 18381, 18382, 18384, 18385))
+ADMIN = "localhost:%d" % (2098 + _OFF)
 MID = 77  # test files mount id in the temp DB copy
 TMP = None
 
@@ -223,7 +224,8 @@ class TestRegexes(unittest.TestCase):
         u = "https://cdn.example.com/general/photo.png"
         self.assertEqual(media_rules.variant_urls(u), [u + "?_v=avif", u + "?_v=webp", u + "?_v=orig"])
         self.assertEqual(media_rules.variant_urls(u.replace(".png", ".MP4")),
-                         [u.replace(".png", ".MP4") + "?_v=" + v for v in ("webm", "mp4", "orig")])
+                         [u.replace(".png", ".MP4") + "?_v=" + v for v in ("webm", "mp4", "orig")]
+                         + [u.replace(".png", ".MP4") + "?transco=" + v for v in ("webm", "mp4")])
         self.assertEqual(media_rules.variant_urls(u + "?w=10"), [])
         self.assertEqual(media_rules.variant_urls(u.replace(".png", ".pdf")), [])
 
@@ -258,28 +260,29 @@ class TestRender(unittest.TestCase):
         finally:
             rules.media_rules = saved
         self.assertEqual(off, bare)
-        for s in ("request_header", "@mv", "@neg", "@gate", "@lane", "@mfd", "@mfu", "Content-Security-Policy"):
+        for s in ("@mv", "@neg", "@gate", "@lane", "@mfd", "@mfu", "Content-Security-Policy"):
             self.assertNotIn(s, off)
         self.assertIn("@tf%d_" % MID, off)
-        self.assertIsNone(media_rules.hook("prologue", rules.Out()))  # disabled -> hook is a no-op
+        self.assertIsNone(media_rules.hook("gate", rules.Out(), []))  # disabled -> hook is a no-op
+        # step 0 is rules.render()'s own: Transform trusts X-Strata-Edge-Cache & co. with media off too
+        self.assertEqual(off.splitlines()[off.splitlines().index("	route {") + 1].strip(), "request_header -X-Strata-*")
 
     def test_enabled_blocks_in_order(self):
         text = self.render(negotiation="redirect")
         lines = text.splitlines()
         i = lines.index("\troute {")
-        self.assertEqual([l.strip() for l in lines[i + 1:i + 1 + len(media_rules.INTERNAL_HEADERS)]],
-                         ["request_header -" + h for h in media_rules.INTERNAL_HEADERS])
+        self.assertEqual(lines[i + 1].strip(), "request_header -X-Strata-*")
 
         def at(s):
             self.assertIn(s, text)
             return text.index(s)
         # @neg before @mv: a bare ?w= must be negotiated (302 to ?w=<rung>&_v=...) before @mv could take it
-        order = [at("# access rules"), at("# file policy (Corium Media)"), at("# link modifiers"),
+        order = [at("# access rules"), at("# file policy (Theriac Media)"), at("# link modifiers"),
                  at("@neg%d_" % MID), at("@mv%d_" % MID), at("@ver%d_" % MID), at("# scan gate"),
                  at("@gate%d_" % MID), at("@lane%d_" % MID), at("# drives")]
         self.assertEqual(order, sorted(order))
         if "# short links" in text:
-            self.assertLess(at("# short links"), at("# file policy (Corium Media)"))
+            self.assertLess(at("# short links"), at("# file policy (Theriac Media)"))
         self.assertNotIn("@tf%d_" % MID, text)                    # old transform block replaced for media mounts
         ver = text[at("@ver%d_" % MID):]
         self.assertIn("reverse_proxy @ver%d_1 %s {" % (MID, core.CFG["transform_listen"]), ver)  # ?ver= on 8083
@@ -326,6 +329,12 @@ class TestRender(unittest.TestCase):
         self.assertNotIn("Sec-Fetch-Dest", vid)
         self.assertNotIn("User-Agent", vid)
         self.assertIn('{query._v} == "mp4"', text)          # @mv takes the variant URL
+        self.assertIn('{query.transco} == "mp4"', text)     # ... and the ?transco= forward's target
+        self.assertIn("mkv|avi|wmv|flv", vid)                # every source a variant is made of is forwarded
+        # "Always favor compressed": the forward is there in every negotiation mode, and gone when it is off
+        for neg in ("off", "redirect"):
+            self.assertIn("reverse_proxy @nvid%d_1" % MID, self.render(negotiation=neg))
+        self.assertNotIn("@nvid", self.render(negotiation="redirect", video={"enabled": True, "favor_compressed": False}))
         text = self.render(negotiation="redirect")
         neg = text[text.index("@neg%d_1 {" % MID):]
         neg = neg[:neg.index("\n\t\t}")]

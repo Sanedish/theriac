@@ -74,7 +74,7 @@ def red_pixels(jpeg):
 
 
 class Gate(http.server.BaseHTTPRequestHandler):
-    """A stub of Corium Media's /_scan: held.png is held, everything else may be served."""
+    """A stub of Theriac Media's /_scan: held.png is held, everything else may be served."""
     asked = []
 
     def do_GET(s):
@@ -107,7 +107,7 @@ def part1(root):
     check(rules.listing_filter(mixed, {"id": 7})[1] == "", "a drive's allow doesn't except a rule for every drive")
     check(rules.listing_filter([], {"id": 1}) == ("", ""), "no rules, no filter")
 
-    # the scan gate settings a folder card gets (Corium Media faked: the test instance runs without it)
+    # the scan gate settings a folder card gets (Theriac Media faked: the test instance runs without it)
     real = rules.media_rules
 
     class Media:

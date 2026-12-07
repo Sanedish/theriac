@@ -1,4 +1,4 @@
-# Strata Media: server hooks in `strata.py` (`media_bridge.py`)
+# Theriac Media server hooks in `strata.py` (`media_bridge.py`)
 
 All bridge logic is in `strata/media_bridge.py` (DESIGN 13) and `strata/media_edge.py` (DESIGN 9). `strata.py`
 needs **six small anchored edits**, and nothing else changes. Other sessions edit `strata.py` concurrently, so:

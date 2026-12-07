@@ -1,7 +1,7 @@
 """Alerts: security + health events, stored in SQLite, shown in the UI, e-mailed once a mail provider is configured.
 
 Configure in strata.json (or Security › Alerts › Delivery):
-    "alerts": {"from": "Corium <alerts@yourdomain>", "to": ["you@..."],
+    "alerts": {"from": "Theriac <alerts@yourdomain>", "to": ["you@..."],
                "smtp": {"host": "smtp.example.com", "port": 587, "security": "starttls", "user": "...", "password": "..."},
                "min_severity": "warning", "max_per_hour": 12, "digest": "daily", "digest_hour": 8}
 Mail goes out over SMTP when smtp.host is set (any provider or a self-hosted server), otherwise through the Resend API
@@ -11,7 +11,9 @@ the Alerts view.
 one gets and how it looks is set per hook (hooks.py, Settings › Webhooks).
 """
 import collections
+import ipaddress
 import json
+import re
 import smtplib
 import ssl
 import threading
@@ -31,7 +33,7 @@ from hooks import hook_kind
 
 SEV = {"info": 0, "warning": 1, "critical": 2}
 RESEND = "https://api.resend.com/emails"
-NTFY_PRIORITY = {"info": "3", "warning": "4", "critical": "5"}
+CHANGE_CODES_PER_HOUR = 10  # e-mail-change codes for the whole instance; sign-in codes have a separate budget
 SMTP_SECURITY = {"starttls": 587, "tls": 465, "none": 25}  # default port per mode
 
 
@@ -58,6 +60,23 @@ def alert_sender(a=None):
     return "corium@" + address.rsplit("@", 1)[1] if "@" in address else a.get("from", "")
 
 
+def smtp_problem(smtp):
+    """Why these SMTP settings must not be used, or "". Checked when they are saved and again on every send.
+    Without TLS only a relay on this computer is allowed: the same transport carries sign-in codes, invitation
+    and password-reset links, which anyone on the path to a relay elsewhere could read."""
+    if (smtp.get("security") or "starttls") != "none":
+        return ""
+    if smtp.get("user"):
+        return "SMTP: a password is never sent unencrypted; use STARTTLS or TLS"
+    host = str(smtp.get("host") or "").strip().lower().strip("[]")
+    try:
+        local = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = False
+    return "" if local else ("SMTP without TLS only goes to a relay on this computer (localhost, 127.0.0.1 or ::1); "
+                             "use STARTTLS or TLS for %s" % (host or "another server"))
+
+
 def send_smtp(smtp, sender, recipients, subject, text, body_html):
     msg = EmailMessage()  # its default policy refuses line breaks in headers
     msg["From"], msg["To"], msg["Subject"] = sender, ", ".join(recipients), subject
@@ -66,8 +85,9 @@ def send_smtp(smtp, sender, recipients, subject, text, body_html):
     msg.add_alternative(body_html, subtype="html")
     mode = smtp.get("security") if smtp.get("security") in SMTP_SECURITY else "starttls"
     host, port = smtp["host"], int(smtp.get("port") or SMTP_SECURITY[mode])
-    if mode == "none" and smtp.get("user"):
-        raise RuntimeError("SMTP: a password is never sent unencrypted; use STARTTLS or TLS")
+    problem = smtp_problem(dict(smtp, security=mode))
+    if problem:
+        raise RuntimeError(problem)
     ctx = ssl.create_default_context()
     try:
         with (smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) if mode == "tls" else smtplib.SMTP(host, port, timeout=20)) as c:
@@ -80,16 +100,6 @@ def send_smtp(smtp, sender, recipients, subject, text, body_html):
         raise RuntimeError("SMTP %s:%s: %s" % (host, port, e))
 
 
-def post_hook(url, title, text, severity="warning"):
-    """One plain webhook POST (title + text) in the format its service expects. Raises on any failure."""
-    fmt = hook_kind(url)
-    body = {"discord": {"content": ("**%s**\n%s" % (title, text))[:2000], "allowed_mentions": {"parse": []}},
-            "slack": {"text": "*%s*\n%s" % (title, text)},
-            "ntfy": {"title": title, "message": text, "priority": NTFY_PRIORITY.get(severity, "3")}}.get(
-        fmt, {"title": title, "message": text, "severity": severity, "source": "strata"})
-    hooks.post(url, fmt, body)
-
-
 class Alerts(threading.Thread):
     daemon = True
 
@@ -97,14 +107,20 @@ class Alerts(threading.Thread):
         super().__init__(name="alerts")
         self.metrics, self.probes, self.live = metrics, probes, live
         self.lock = threading.Lock()
-        self.login_fails = collections.defaultdict(collections.deque)
+        import auth  # auth imports this module
+        self.login_fails = auth.Limiter(limit=1 << 30, window=600)  # counted, never blocking; bounded like the limiter
+        self.client_key = auth.client_key
         self.state = {}  # last known up/down per component
         self.sent = collections.deque()        # alerts, digests, invites, tests: max_per_hour
-        self.sent_codes = collections.deque()  # sign-in / e-mail-change codes: their own budget, so a burst of
-        self.mail_lock = threading.Lock()      # alerts (which visitors can provoke) never locks anyone out
+        self.sent_codes = collections.deque()  # sign-in codes: their own budget, so a burst of alerts (which
+        self.mail_lock = threading.Lock()      # visitors can provoke) never locks anyone out
+        self.sent_changes = collections.deque()  # e-mail-change codes: any account can ask for them, so they must
+                                                 # not use up the budget every sign-in depends on
 
     # -- raising
     def raise_(self, kind, severity, title, detail="", key=None, coalesce_minutes=30):
+        # titles become e-mail subjects and ntfy headers, and some quote visitor input (a gate user name)
+        title = re.sub(r"[\x00-\x1f\x7f]+", " ", str(title)).strip()
         key = key or "%s:%s" % (kind, title)
         db = connect()
         try:
@@ -122,16 +138,19 @@ class Alerts(threading.Thread):
     hook = raise_  # signature used by rules.ALERT_HOOK
 
     def login_failed(self, ip, user):
-        with self.lock:
-            q = self.login_fails[ip]
-            q.append(time.time())
-            while q and q[0] < time.time() - 600:
-                q.popleft()
-            n = len(q)
+        n = self.login_fails.fail(ip)
         if n in (5, 20, 100):
             self.raise_("login", "warning" if n < 20 else "critical", "%d failed logins from %s" % (n, ip),
                         "Last attempted user name: %r. Blacklisting after 8 failures in 15 minutes." % user[:40],
-                        "loginfail:%s:%d" % (ip, n))
+                        "loginfail:%s:%d" % (self.client_key(ip), n))
+
+    def account_login_failed(self, user, n, spacing):
+        """Failures for one user name across every address: the per-address alert above never fires for guesses
+        spread over many addresses."""
+        self.raise_("login", "critical" if n >= 50 else "warning", "%d failed sign-ins for %s" % (n, user[:40]),
+                    "Wrong passwords for this user name within 15 minutes, from any address. Further attempts for it "
+                    "are slowed to one every %d seconds; a browser trusted for the owner's 2FA is not slowed." % spacing,
+                    "acctfail:%s:%d" % (user.lower()[:60], n))
 
     def login_ok(self, ip, user):
         db = connect()
@@ -193,6 +212,7 @@ class Alerts(threading.Thread):
         a = CFG["alerts"]
         now = time.time()
         q, limit = ((self.sent_codes, max(30, int(a.get("max_per_hour") or 12))) if kind == "code"
+                    else (self.sent_changes, CHANGE_CODES_PER_HOUR) if kind == "email-change"
                     else (self.sent, int(a.get("max_per_hour") or 12)))
         with self.mail_lock:  # counted before sending: parallel requests cannot all slip under the limit
             while q and q[0] < now - 3600:
@@ -207,7 +227,7 @@ class Alerts(threading.Thread):
         req = urllib.request.Request(RESEND, method="POST", data=json.dumps({
             "from": sender, "to": list(recipients or []), "subject": subject, "text": text, "html": body_html}).encode(),
             headers={"Authorization": "Bearer " + a["resend_api_key"], "Content-Type": "application/json",
-                     "User-Agent": "Corium/1"})
+                     "User-Agent": "Theriac/1"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 r.read()
@@ -219,17 +239,13 @@ class Alerts(threading.Thread):
 
     def notify(self, subject, text, body_html, severity="warning", event=None):
         """E-mail and every webhook; one channel failing doesn't stop the others. Raises only if all of them fail.
-        `event` ("test", {"requested_by": ...}) lets each hook render its own message; without it they get the
-        subject and text (and a public hook nothing: the text isn't checked for what the public may see)."""
+        `event` ("test", {"requested_by": ...}) lets each hook render its own message. Without an event the hooks
+        get nothing: hooks.render is the one path that escapes text for each service and filters it for public
+        hooks, and alerts reach hooks through automation.deliver, not here."""
         errors, sent = [], 0
-        for url in self.hooks():
+        for url in self.hooks() if event and event[0] == "test" else ():
             try:
-                if event and event[0] == "test":
-                    hooks.deliver_test(url, event[1].get("requested_by") or "owner")
-                elif hooks.profile(hooks.hook_id(url))["mode"] == "public":
-                    continue
-                else:
-                    post_hook(url, subject, text, severity)
+                hooks.deliver_test(url, event[1].get("requested_by") or "owner")
                 sent += 1
             except Exception as e:
                 errors.append("%s: %s" % (urllib.parse.urlsplit(url).hostname, e))

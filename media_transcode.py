@@ -91,6 +91,14 @@ def resolve_audio_profile(conf, ext):
     return None
 
 
+class FormatRefused(PermissionError):
+    """A client format the owner switched off. Its message is fixed and safe to show; any other PermissionError is
+    the operating system's and names a path, so callers answer it with a generic text."""
+
+    def __init__(self):
+        super().__init__("this output format is disabled")
+
+
 def requested_format(q, conf, supported):
     fmt = q["f"].lower()
     fmt = "jpeg" if fmt == "jpg" else fmt
@@ -99,7 +107,7 @@ def requested_format(q, conf, supported):
     if fmt not in supported:
         raise ValueError("unsupported output format for this file")
     if fmt not in conf["client_formats"]:
-        raise PermissionError("this output format is disabled")
+        raise FormatRefused()
     return fmt
 
 

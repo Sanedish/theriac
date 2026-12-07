@@ -16,7 +16,7 @@ from unittest import mock
 
 HOME = tempfile.TemporaryDirectory(prefix="strata-usage-")
 os.environ["STRATA_HOME"] = HOME.name
-for v in ("DO_NOT_TRACK", "CORIUM_NO_USAGE"):
+for v in ("DO_NOT_TRACK", "THERIAC_NO_USAGE", "CORIUM_NO_USAGE"):
     os.environ.pop(v, None)
 CODE = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(CODE), str(CODE / "vendor")]
@@ -224,11 +224,11 @@ class UsageTests(unittest.TestCase):
 
     def test_do_not_track_wins(self):
         usage.enable()
-        with mock.patch.dict(os.environ, {"DO_NOT_TRACK": "1"}):
-            self.assertFalse(usage.active())
-            self.assertIsNone(usage.send(force=True))
-        with mock.patch.dict(os.environ, {"CORIUM_NO_USAGE": "true"}):
-            self.assertFalse(usage.active())
+        for name in ("DO_NOT_TRACK", "THERIAC_NO_USAGE", "CORIUM_NO_USAGE"):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "true"}):
+                self.assertEqual(usage.env_blocked(), name)
+                self.assertFalse(usage.active())
+                self.assertIsNone(usage.send(force=True))
         usage.disable()
 
     def test_backup_does_not_transfer_consent_or_credentials(self):

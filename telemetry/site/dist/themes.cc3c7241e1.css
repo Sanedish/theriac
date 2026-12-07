@@ -121,6 +121,7 @@
 }
 :root[data-bg]:not([data-bg="none"]) :is(.app, .col, .vitals) { background: transparent; }
 :root[data-bg]:not([data-bg="none"]) :is(.side, header, #hubtabs, .vital, footer) { background: var(--glass-chrome); }
+:root[data-bg]:not([data-bg="none"]) #telemetry[data-compact] { background: var(--glass-solid); }
 :root[data-bg]:not([data-bg="none"]) .vital:hover { background: color-mix(in srgb, var(--s-raised) min(100%, calc(var(--glass, 62%) + 14%)), transparent); }
 :root[data-bg]:not([data-bg="none"]) main { background: var(--glass-main); }
 :root[data-bg]:not([data-bg="none"]) main :is(.panel, .aside, .big, .net-stat, .account-list, .ide-workspace, .wh-side, .chip, .locs) { background: var(--glass-veil); }

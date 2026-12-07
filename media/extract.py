@@ -1,4 +1,4 @@
-"""Corium Media safe archive extraction (DESIGN.md 7.5).
+"""Theriac Media safe archive extraction (DESIGN.md 7.5).
 
 Archives are hostile until proven otherwise. extract() unpacks one into a private sandbox dir (the worker passes
 <cache_root>/sandbox/<job id>) so scan.py can run the detectors and AV over the members, and it never lets an
@@ -32,6 +32,7 @@ import zlib
 
 import config
 import detect
+import pathnames  # the install folder is on sys.path once config is imported
 import sandbox
 
 try:
@@ -53,8 +54,6 @@ if hasattr(zipfile, "ZIP_ZSTANDARD"):  # Python 3.14+
 _STREAM_ERRORS = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, ValueError,
                   NotImplementedError, RuntimeError) + _ZSTD_ERRORS
 _TAR_ERRORS = (tarfile.TarError, EOFError, zlib.error, lzma.LZMAError, OSError) + _ZSTD_ERRORS
-_RESERVED = re.compile(r"(con|prn|aux|nul|conin\$|conout\$|clock\$|(com|lpt)[0-9¹²³])", re.I)
-_BAD_CHARS = re.compile(r'[<>:"|?*]')
 _SINGLE_EXT = {"gz": ("gz", "tgz"), "bz2": ("bz2", "tbz2", "tbz"), "xz": ("xz", "txz"), "zst": ("zst", "tzst")}
 
 
@@ -120,12 +119,9 @@ def check_name(name):
             return None, "path traversal (..)"
         if ":" in p:
             return None, "colon in name (drive or alternate data stream)"
-        if _BAD_CHARS.search(p):
-            return None, "reserved characters in name"
-        if p[-1] in ". ":
-            return None, "trailing dot or space in name"
-        if _RESERVED.fullmatch(p.split(".", 1)[0].rstrip(" ")):
-            return None, "reserved device name"
+        bad = pathnames.bad_segment(p)
+        if bad:
+            return None, bad
         if len(p) > 255:
             return None, "name component too long"
     return parts, None

@@ -1,4 +1,4 @@
-"""Optional subtle 'powered by CORIUM' public page watermark featuring Erik the mascot."""
+"""Optional subtle 'powered by THERIAC' public page watermark featuring Erik the mascot."""
 import base64
 import os
 
@@ -45,18 +45,18 @@ def html_snippet(inline_img=True, include_css=True, img_src="/erik.webp"):
     src = ERIK_DATA_URI if inline_img else img_src
     css_block = ("<style>%s</style>\n" % WATERMARK_CSS) if include_css else ""
     return (
-        '%s<div class="cm-wm" id="coriumWatermark" tabindex="0" role="note" aria-label="Powered by Corium">'
+        '%s<div class="cm-wm" id="theriacWatermark" tabindex="0" role="note" aria-label="Powered by Theriac">'
         '<span class="cm-wm-badge">'
         '<img class="cm-wm-erik" src="%s" width="15" height="18" alt="Erik">'
-        '<span class="cm-wm-txt">powered by <strong>CORIUM</strong></span>'
+        '<span class="cm-wm-txt">powered by <strong>THERIAC</strong></span>'
         '</span>'
         '<div class="cm-wm-pop">'
         '<div class="cm-wm-head">'
         '<img src="%s" width="22" height="26" alt="Erik mascot">'
-        '<div><div class="cm-wm-title">Corium CDN</div><div class="cm-wm-sub">Self-hosted media &amp; edge origin</div></div>'
+        '<div><div class="cm-wm-title">Theriac CDN</div><div class="cm-wm-sub">Self-hosted media &amp; edge origin</div></div>'
         '</div>'
-        '<p class="cm-wm-desc">Corium is a self-hosted CDN origin, GPU media optimizer, metadata scrubber, and edge control plane built around Caddy.</p>'
-        '<div class="cm-wm-how"><b>Disable watermark:</b> Open <b>Settings &rsaquo; Branding</b> in the Corium dashboard and toggle off <b>Public page watermark</b>.</div>'
+        '<p class="cm-wm-desc">Theriac is a self-hosted CDN origin, GPU media optimizer, metadata scrubber, and edge control plane built around Caddy.</p>'
+        '<div class="cm-wm-how"><b>Disable watermark:</b> Open <b>Settings &rsaquo; Branding</b> in the Theriac dashboard and toggle off <b>Public page watermark</b>.</div>'
         '<a class="cm-wm-link" href="%s" target="_blank" rel="noopener noreferrer">GitHub repository &rarr;</a>'
         '</div>'
         '</div>'

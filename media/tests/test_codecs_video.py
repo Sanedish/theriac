@@ -655,6 +655,48 @@ class TestPlan(Base):
         self.assertIsNone(video.skip_reason(self.info(vcodec="hevc"), CONF))
         self.assertEqual(video.plan(self.info(), CONF, AVAIL_MP4, "mp4")["codec"], "h264")   # per-job format
 
+    def test_audio_fix(self):
+        """video.audio_fix: unplayable audio (OBS ALAC, PCM ...) never stays as it is; the spec is unchanged."""
+        fixed = {"video": dict(video.VIDEO_DEFAULTS, format="mp4", audio_fix=True), "tools": {}}
+        self.assertEqual(video.spec("mp4", fixed), video.spec("mp4", MP4))
+        alac = self.info(vcodec="hevc", path="obs.mkv", fmt="matroska,webm", audio=(("alac", 2, "stereo"),))
+        self.assertFalse(video.audio_fix_needed(alac, MP4))                       # off by default
+        self.assertTrue(video.audio_fix_needed(alac, fixed))
+        self.assertFalse(video.audio_fix_needed(self.info(audio=(("aac", 2, "stereo"), ("flac", 2, "stereo"))), fixed))
+        self.assertFalse(video.audio_fix_needed(self.info(audio=()), fixed))
+        self.assertEqual(video.skip_reason(alac, fixed), "already_hevc")
+        self.assertIsNone(video.skip_reason(alac, fixed, fix=True))
+        self.assertEqual(video.skip_reason(alac, fixed, fix=True, fmt="mp4"), None)
+        self.assertEqual(video.skip_reason(self.info(path="x.webm"), fixed, fix=True), "webm")
+        # copyable: what the output container carries and browsers decode
+        self.assertTrue(video.copyable(alac, "mp4"))
+        self.assertFalse(video.copyable(alac, "webm"))
+        self.assertTrue(video.copyable(self.info(), "mp4"))
+        self.assertFalse(video.copyable(self.info(pix_fmt="yuv420p10le"), "mp4"))        # High 10 H.264
+        self.assertTrue(video.copyable(self.info(vcodec="av1", pix_fmt="yuv420p10le"), "webm"))
+        self.assertFalse(video.copyable(self.info(size="500000000"), "mp4"))              # needs the playback profile
+        p = video.audio_plan(alac, fixed, "mp4")
+        self.assertEqual((p["codec"], p["video_args"], p["audio"], p["audio_args"], p["hw_decode"]),
+                         ("copy", ["-c:v", "copy", "-tag:v", "hvc1"], "aac", ["-c:a", "aac", "-b:a", "128k"], None))
+        cmd = video.command(FFMPEG, "in.mkv", "out.mp4", p)
+        self.assertIn("-c:v", cmd)
+        self.assertEqual(cmd[cmd.index("-c:v") + 1], "copy")
+        self.assertEqual(cmd[-3:], ["-f", "mp4", "file:out.mp4"])
+        p = video.audio_plan(self.info(vcodec="vp9", audio=(("pcm_s16le", 6, "5.1(side)"),)), fixed, "webm")
+        self.assertEqual(p["audio_args"][:4], ["-c:a", "libopus", "-b:a", "384k"])
+        self.assertIn("-mapping_family", p["audio_args"])
+        # a full encode converts every track, even ones already in the target codec
+        p = video.plan(self.info(audio=(("aac", 2, "stereo"), ("pcm_s24le", 2, "stereo"))), fixed, AVAIL_MP4, fix=True)
+        self.assertEqual(p["audio"], "aac")
+        # decisions made with audio_fix on are marked, older ones get one recheck
+        self.assertEqual(video.decision_reason("already_hevc", fixed), "already_hevc" + video.AUDIO_CHECKED)
+        self.assertEqual(video.decision_reason(None, MP4), "not_beneficial")
+        self.assertTrue(video.needs_audio_recheck({"beneficial": 0, "reason": None}, fixed))
+        self.assertFalse(video.needs_audio_recheck({"beneficial": 0, "reason": "x" + video.AUDIO_CHECKED}, fixed))
+        self.assertFalse(video.needs_audio_recheck({"beneficial": 1, "reason": None}, fixed))
+        self.assertFalse(video.needs_audio_recheck({"beneficial": 0, "reason": None}, MP4))
+        self.assertFalse(video.needs_audio_recheck(None, fixed))
+
     def test_av1_plan(self):
         p = video.plan(self.info(), CONF, AVAIL_AV1)
         self.assertEqual(p["codec"], "av1")

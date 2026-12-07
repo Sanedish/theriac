@@ -2,7 +2,7 @@
 
 Every client-supplied path goes through resolve(mount, rel). On each drive's root:
     .strata-trash/<batch>/...                 deleted items + manifest (dot-folder: never served)
-    .strata-versions/<h2>/<sha1(rel)>/v<n>    previous versions (served only via ?ver=n by Corium Transform)
+    .strata-versions/<h2>/<sha1(rel)>/v<n>    previous versions (served only via ?ver=n by Theriac Transform)
     <dir>/.strata-up-<id>.part                uploads in flight (chunked, resumable)
     <file>.br                                  Brotli variants written by compress.py (hidden in listings)
 
@@ -28,6 +28,7 @@ import urllib.parse
 
 import core
 import file_metadata
+import pathnames
 from core import CFG, category, connect, get_meta, rows_of
 
 try:
@@ -41,8 +42,7 @@ VERS = ".strata-versions"
 PART_PREFIX = ".strata-up-"
 TRASH_META = (".manifest.json", ".versions")  # inside a trash batch: its record and the parked version histories
 SIDE = {".br": "br", ".zst": "zstd", ".gz": "gzip"}
-BAD_CHARS = re.compile(r'[\x00-\x1f<>:"|?*\\/]')
-RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+BAD_CHARS = pathnames.BAD_CHARS
 SKIP_DIRS = {"$recycle.bin", "system volume information"}
 TEXT_EXT = {"txt", "md", "html", "htm", "css", "js", "mjs", "json", "xml", "svg", "csv", "tsv", "yml", "yaml", "toml",
             "ini", "log", "srt", "vtt", "ass", "webmanifest", "map", "glsl", "frag", "vert", "py", "sh", "bat", "ps1",
@@ -76,8 +76,7 @@ def root_of(m):
 def parts_of(rel):
     parts = [p for p in (rel or "").split("/") if p != ""]
     for p in parts:
-        if (p in (".", "..") or BAD_CHARS.search(p) or p != p.strip() or p.endswith(".") or len(p) > 200
-                or p.split(".")[0].upper() in RESERVED):
+        if pathnames.bad_segment(p) or p != p.strip() or len(p) > 200:
             raise FileError(400, "invalid name: %s" % p[:80])
     return parts
 
@@ -85,7 +84,7 @@ def parts_of(rel):
 def resolve(m, rel, allow_internal=False):
     parts = parts_of(rel)
     if parts and parts[0].lower() in (TRASH, VERS) and not allow_internal:
-        raise FileError(403, "that folder is managed by Corium")
+        raise FileError(403, "that folder is managed by Theriac")
     root = root_of(m)
     full = os.path.normpath(os.path.join(root, *parts)) if parts else root
     try:  # ValueError: different drives on Windows
@@ -102,7 +101,7 @@ def resolve(m, rel, allow_internal=False):
         raise FileError(403, "symlink escape detected")
     real_parts = os.path.relpath(real, real_root).split(os.sep)
     if not allow_internal and real_parts[0].lower() in (TRASH, VERS):
-        raise FileError(403, "that folder is managed by Corium")
+        raise FileError(403, "that folder is managed by Theriac")
     return full, parts
 
 
@@ -134,7 +133,7 @@ _seen_lock = threading.Lock()
 
 def url_forms(up):
     """Encodings a path is commonly requested with. Cloudflare keys its cache on the raw URL, so '/a (1).png' requested
-    as /a%20(1).png (typed or pasted) and as /a%20%281%29.png (Corium's own links) are two separate cache entries."""
+    as /a%20(1).png (typed or pasted) and as /a%20%281%29.png (Theriac's own links) are two separate cache entries."""
     return list(dict.fromkeys([urllib.parse.quote(up), urllib.parse.quote(up, safe=URL_SAFE_BROWSER)]))
 
 
@@ -1044,18 +1043,52 @@ def sync_all_bins():
                 core.log("bin sync failed for %s: %s" % (m["name"], e))
 
 
+BATCH_RX = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}")
+
+
+def trash_manifest(bdir):
+    """A batch's record ({ts, user, items}), or None when it is missing or unreadable."""
+    try:
+        with open(os.path.join(bdir, ".manifest.json"), encoding="utf-8") as f:
+            man = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return man if isinstance(man, dict) else None
+
+
+def trash_item(m, batch, rel):
+    """(batch folder, full path, parts) of a binned item, or of something inside a binned folder. delete() bins whole
+    folders with any link or junction they hold, so the path must still lie inside the batch once links are resolved:
+    otherwise restore() would move, and trash_delete() remove, whatever the link points at outside the drive."""
+    if not BATCH_RX.fullmatch(batch or ""):
+        raise FileError(400, "bad batch")
+    parts = parts_of(rel)
+    if not parts:
+        raise FileError(400, "missing path")
+    if parts[0].lower() in TRASH_META:
+        raise FileError(403, "that is the trash's own record, not a deleted item")
+    bdir = os.path.join(root_of(m), TRASH, batch)
+    r = rel_of(parts).lower()
+    items = [str(it.get("path") or "").lower() for it in (trash_manifest(bdir) or {}).get("items", [])]
+    if not any(r == p or r.startswith(p.rstrip("/") + "/") for p in items if p):
+        raise FileError(404, "not in trash")
+    full = os.path.join(bdir, *parts)
+    real_bdir = os.path.realpath(bdir)
+    if os.path.normcase(os.path.realpath(full)) != os.path.normcase(os.path.join(real_bdir, *parts)):
+        raise FileError(403, "refusing to follow a link out of the trash")
+    return bdir, full, parts
+
+
 def trash_list(mid, sync=False):
     m = get_mount(mid)
     root = os.path.join(root_of(m), TRASH)
     out, total = [], 0
     if os.path.isdir(root):
         for b in sorted(os.listdir(root), reverse=True):
-            if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", b):
+            if not BATCH_RX.fullmatch(b):
                 continue
-            try:
-                with open(os.path.join(root, b, ".manifest.json"), encoding="utf-8") as f:
-                    man = json.load(f)
-            except (OSError, ValueError):
+            man = trash_manifest(os.path.join(root, b))
+            if man is None:
                 continue
             for it in man.get("items", []):
                 if os.path.exists(os.path.join(root, b, *parts_of(it["path"]))):
@@ -1068,16 +1101,8 @@ def trash_list(mid, sync=False):
 
 def restore(mid, batch, rel):
     m = get_mount(mid)
-    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", batch or ""):
-        raise FileError(400, "bad batch")
-    parts = parts_of(rel)
-    if parts and parts[0].lower() in TRASH_META:
-        raise FileError(403, "that is the trash's own record, not a deleted item")
-    bdir = os.path.join(root_of(m), TRASH, batch)
-    src = os.path.join(bdir, *parts)
+    bdir, src, parts = trash_item(m, batch, rel)
     dst, _ = resolve(m, rel)
-    if os.path.islink(src):
-        raise FileError(403, "refusing to restore symlink from trash")
     if not os.path.exists(src):
         raise FileError(404, "not in trash")
     if os.path.exists(dst):
@@ -1533,7 +1558,7 @@ def drives():
 
 
 def served():
-    """Corium's own file drives with their disk usage. Unlike drives(), never asks Windows about every drive letter,
+    """Theriac's own file drives with their disk usage. Unlike drives(), never asks Windows about every drive letter,
     which can block for many seconds on a sleeping network or removable drive."""
     out = []
     for m in core.file_mounts(enabled_only=False):
@@ -1645,7 +1670,7 @@ def fetch_url(user, mid, dest_dir, url, name=None, policy="rename"):
     limit = upload_limit()
 
     def work(job):
-        req = urllib.request.Request(urllib.parse.urlunsplit(u), headers={"User-Agent": "Corium remote upload"})
+        req = urllib.request.Request(urllib.parse.urlunsplit(u), headers={"User-Agent": "Theriac remote upload"})
         with _pinned_opener().open(req, timeout=30) as r:
             size = int(r.headers.get("Content-Length") or 0)
             if size > limit:
@@ -1687,18 +1712,17 @@ def trash_delete(mid, entries, reason=None):
     import rules
     reason = rules.clean_text(reason, 600)
     m = get_mount(mid)
-    root = os.path.join(root_of(m), TRASH)
     freed, done = 0, []
+    targets = []
     for e in entries or []:
-        batch, rel = str(e.get("batch") or ""), str(e.get("path") or "")
-        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", batch):
-            raise FileError(400, "bad batch")
-        parts = parts_of(rel)
-        if not parts or parts[0].lower() in TRASH_META:  # the batch's manifest and parked versions are not items
-            continue
-        bdir = os.path.join(root, batch)
-        full = os.path.normpath(os.path.join(bdir, *parts))
-        if os.path.commonpath([full.lower(), bdir.lower()]) != bdir.lower() or not os.path.exists(full):
+        try:
+            targets.append(trash_item(m, str(e.get("batch") or ""), str(e.get("path") or "")))
+        except FileError as err:
+            if err.code == 400:
+                raise
+            # not a binned item, the batch's own record, or a path through a link: left where it is
+    for bdir, full, parts in targets:
+        if not os.path.exists(full):
             continue
         was_dir = os.path.isdir(full)
         if was_dir:

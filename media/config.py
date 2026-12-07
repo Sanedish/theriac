@@ -1,6 +1,6 @@
-"""Corium Media configuration, file categories and path resolution (DESIGN.md sections 4.1, 5.1, 11).
+"""Theriac Media configuration, file categories and path resolution (DESIGN.md sections 4.1, 5.1, 11).
 
-media.py and worker.py never read strata.json (least privilege: no CF token, no password hash). Corium's
+media.py and worker.py never read strata.json (least privilege: no CF token, no password hash). Theriac's
 rules.write_media_config() copies CFG["media"] plus a few runtime keys into media/media.json; load() deep-merges
 that file over DEFAULTS, so a missing or partial file still yields a complete, safe config. MEDIA below is a
 literal copy of core.DEFAULTS["media"] (a unit test keeps the two in sync); RUNTIME holds the keys only
@@ -16,6 +16,9 @@ import threading
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))           # <install folder>\media (shared code)
+if os.path.dirname(HERE) not in sys.path:  # appended, as pathfix.py does: media's own modules keep their names
+    sys.path.append(os.path.dirname(HERE))
+import pathnames  # noqa: E402  (the one copy of the Windows name rules, shared with files.py and Transform)
 # the instance home (instance.py): relative paths (data/media.db, data/media-cache) and media.json live there
 STRATA_ROOT = os.path.normpath(os.environ.get("STRATA_HOME") or os.path.dirname(HERE))
 CONF_PATH = os.environ.get("STRATA_MEDIA_CONFIG") or os.path.join(STRATA_ROOT, "media", "media.json")
@@ -40,9 +43,9 @@ MEDIA = {
         "custom_fields": {},
     },
     # off until deployed: rules.render() only emits media routes (and the bridge only starts media.py /
-    # worker.py) when this is on, so a Corium restart mid-rollout cannot point Caddy at a dead :8084.
+    # worker.py) when this is on, so a Theriac restart mid-rollout cannot point Caddy at a dead :8084.
     "enabled": False,
-    "listen": "127.0.0.1:8084",       # media.py; Corium Transform keeps 8083 (?ver=, signed links)
+    "listen": "127.0.0.1:8084",       # media.py; Theriac Transform keeps 8083 (?ver=, signed links)
     "cache_root": "data/media-cache", # local disk, not published (relative: inside the instance home)
     "cache_max_gb": 150,
     "db": "data/media.db",
@@ -73,7 +76,7 @@ MEDIA = {
     "video": {"enabled": True, "format": "webm", "codec": "av1", "encoder": "cpu",
               "crf_av1": 30, "preset_av1": 8, "crf_vp9": 32, "crf_h264": 23,
               "preset_h264": "medium", "nvenc_cq": 25, "nvenc_preset": "p5", "gpu": "auto", "gpu_jobs": 1,
-              "gpu_decode": True, "audio_kbps": 128, "threads": 2, "cpu_pct": 50, "max_seconds": 10800,
+              "gpu_decode": True, "audio_kbps": 128, "audio_fix": False, "favor_compressed": True, "threads": 2, "cpu_pct": 50, "max_seconds": 10800,
               "max_bytes": 8 << 30, "min_saving": 0.10, "timeout_factor": 15},
     "scan": {"legacy": False,  # existing library (born before cutover): never scanned / OCR'd, only compressed
                  "hold_threshold": "medium", "av_engines": ["defender", "clamav"], "require_av": True,
@@ -283,21 +286,16 @@ def gated(name, conf=None):
 
 # ---------------------------------------------------------------- paths
 
-_BAD_CHARS = re.compile(r'[\x00-\x1f\x7f<>:"|?*\\]')
-_RESERVED = re.compile(r"(con|prn|aux|nul|conin\$|conout\$|clock\$|(com|lpt)[0-9\u00b9\u00b2\u00b3])", re.I)
-
-
 def _bad_segment(p):
-    """Segments Windows would reinterpret: dot segments / dotfiles (as transform.py), ADS and drive colons,
-    reserved characters, trailing dots/spaces (Windows strips them: "a.png." opens "a.png"), device names."""
-    return (p.startswith(".") or _BAD_CHARS.search(p) is not None or p[-1] in ". "
-            or _RESERVED.fullmatch(p.split(".", 1)[0].rstrip(" ")) is not None)
+    """Segments a public URL may not name: dot segments and dotfiles (never served), and anything Windows would
+    reinterpret (pathnames.bad_segment)."""
+    return p.startswith(".") or pathnames.bad_segment(p) is not None
 
 
 def resolve(mount_conf, url_path):
     """(full filesystem path, decoded mount-relative path "/a/b.png") or (None, None).
 
-    Port of transform.resolve: honours the mount prefix, decodes %XX once, rejects dot segments, dotfiles,
+    Transform's resolver too (transform.resolve calls this): honours the mount prefix, decodes %XX once, rejects dot segments, dotfiles,
     backslashes and anything Windows would reinterpret, and finally checks the result stays under the root.
     """
     try:

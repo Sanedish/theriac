@@ -5,7 +5,7 @@
     python tests/run_all.py --offline  skip the check that needs the internet (ssrf_test fetches https://example.com)
 
 Builds a dev home under a temp folder named *scratchpad* (the HTTP suites refuse any other database), with a stub
-`caddy` that accepts every config, `instance.dry_run` on, and the dashboard on 127.0.0.1:8190. Seeds the accounts
+`caddy` that accepts every config, `instance.dry_run` on, and the dashboard on 127.0.0.1:8190 (STRATA_TEST_PORT / STRATA_TEST_AUX move it, see testenv.py). Seeds the accounts
 the suites expect (dev = owner, mara, lena, one pending invite), then runs the suites in a fixed order. Exit code 1
 if any suite fails.
 """
@@ -25,7 +25,8 @@ import urllib.request
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.dirname(TESTS)
-BASE = "http://127.0.0.1:8190"
+sys.path.insert(0, TESTS)
+from testenv import AUX, BASE, HOSTPORT, PORT, aux  # noqa: E402,F401
 PASSWORD = "correct horse battery staple 42"  # test value, also used by login_test.py and the suites
 STUB = '''import sys
 args = sys.argv[1:]
@@ -70,9 +71,9 @@ def make_home(root, owner=True):
     import auth  # noqa: E402  (hash format the server checks)
     cfg = {
         "instance": {"id": "dev", "name": "dev.example.com", "prefix": "dev_strata", "dry_run": True,
-                     "cdn_listen": ":18180"},
-        "listen": "127.0.0.1:8190", "feed_listen": "127.0.0.1:18181", "transform_listen": "127.0.0.1:18183",
-        "gate_listen": "127.0.0.1:18185", "media": {"listen": "127.0.0.1:18184"},
+                     "cdn_listen": ":%d" % aux(0)},
+        "listen": HOSTPORT, "feed_listen": "127.0.0.1:%d" % aux(1), "transform_listen": "127.0.0.1:%d" % aux(3),
+        "gate_listen": "127.0.0.1:%d" % aux(5), "media": {"listen": "127.0.0.1:%d" % aux(4)},
         "caddy_exe": stub_caddy(os.path.join(root, "bin")), "caddyfile": caddyfile,
         "caddy_metrics": "http://127.0.0.1:1/metrics", "cloudflared_metrics": "http://127.0.0.1:1/metrics",
         "cloudflared_config": os.path.join(home, "cloudflared.yml"),
@@ -148,7 +149,22 @@ def privacy_version():
     return accounts.PRIVACY_VERSION
 
 
+def check_interpreter():
+    """The vendored Pillow ships compiled modules for one Python version; under another, every imaging suite fails
+    with an ImportError far from the cause. Say so up front instead."""
+    import glob
+    import sysconfig
+    pil = os.path.join(CODE, "vendor", "PIL")
+    built = glob.glob(os.path.join(pil, "_imaging.*.pyd")) + glob.glob(os.path.join(pil, "_imaging.*.so"))
+    suffix = sysconfig.get_config_var("EXT_SUFFIX") or ""
+    if built and not any(b.endswith(suffix) for b in built):
+        raise SystemExit("vendor/PIL was built for %s, but this is Python %s (%s); run the tests with the interpreter "
+                         "the instance uses" % (", ".join(sorted(os.path.basename(b).split(".", 1)[1] for b in built)),
+                                                  sys.version.split()[0], suffix))
+
+
 def main():
+    check_interpreter()
     keep, offline = "--keep" in sys.argv, "--offline" in sys.argv
     root = tempfile.mkdtemp(prefix="strata-scratchpad-")
     home, files = make_home(root)
@@ -169,9 +185,9 @@ def main():
     def start():
         try:
             urllib.request.urlopen(BASE + "/login", timeout=2)
-            raise SystemExit("something is already listening on 127.0.0.1:8190; stop it first")
+            raise SystemExit("something is already listening on %s; stop it first" % HOSTPORT)
         except urllib.error.HTTPError:
-            raise SystemExit("something is already listening on 127.0.0.1:8190; stop it first")
+            raise SystemExit("something is already listening on %s; stop it first" % HOSTPORT)
         except OSError:
             pass
         p = subprocess.Popen(py + [os.path.join(CODE, "strata.py"), "--home", home], cwd=CODE, env=env,
@@ -179,7 +195,7 @@ def main():
         if not wait_up(p):
             log.flush()
             print(open(os.path.join(root, "server.log")).read()[-3000:])
-            raise SystemExit("the test server did not start (is something else on 127.0.0.1:8190?)")
+            raise SystemExit("the test server did not start (is something else on %s?)" % HOSTPORT)
         return p
 
     def stop(p):

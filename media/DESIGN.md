@@ -1,4 +1,4 @@
-# Strata Media – edge processing for the :8080 CDN
+# Theriac Media – edge processing for the :8080 CDN
 
 Status: design contract (v1). Every module below is implemented against this document; if code and this
 file disagree, fix one of them in the same change.
@@ -439,7 +439,7 @@ Quick Sync and AMF as one device each (Windows; QSV on Linux too), VAAPI one per
 `ffmpeg -encoders` only proves a build was compiled with an encoder, so every device gets a one-frame test encode with
 the real settings; failures keep the ffmpeg message plus a hint (driver too old for this ffmpeg's NVENC API, no
 driver, session limit, render-group permission). While `media.tools.ffmpeg` is empty, every installed build is tried
-(PATH, winget, `C:\ffmpeg*`, Program Files, Chocolatey, Scoop, `/usr/lib/jellyfin-ffmpeg`, ...) and the first that
+(PATH, winget, Program Files, Scoop, `/usr/lib/jellyfin-ffmpeg`, ...) and the first that
 drives a GPU is used for GPU jobs, so a driver older than the newest ffmpeg still gets hardware encoding from an older
 build; a configured path is never second-guessed. Discovery is cached 10 min (driver updates are picked up) and
 published by the worker in meta `tools`.video.gpu (dashboard: Tools > GPUs, Video settings). Jobs are spread over the
@@ -449,6 +449,24 @@ hardware failures are not recorded as "original only", so the job succeeds once 
 `nvenc_cq` (0-51) and `nvenc_preset` (p1-p7) apply to every backend (QSV `-global_quality` + preset, AMF CQP + quality,
 VAAPI `-qp`). `video.gpu` is not part of the variant spec (the same settings on another card are the same variant).
 A GPU that passed its test but goes away shows up as `tool.missing` key `gpu` when Auto would quietly use the CPU.
+
+**Unplayable audio (`video.audio_fix`, default off).** Browsers decode AAC, MP3, Opus, Vorbis and FLAC; a video with
+any other audio track (OBS's ALAC, PCM, AC-3, DTS, TrueHD, WMA ...) plays without sound. With `audio_fix` on such a
+source always gets a variant: a source `skip_reason` would leave alone (already AV1/VP9/HEVC) has its video stream
+copied as it is and only the audio converted (`audio_plan`: AAC for MP4, Opus for WebM, on the CPU slot, at disk
+speed), when the output container can carry it and browsers decode it (`copyable`: H.264 only as 8-bit 4:2:0); other
+sources encode as usual, and an encode that does not pay off is replaced by that copy (or kept if the video cannot
+be copied); one already found not worth it under another host's key (same source and video settings) is not repeated. These variants are kept whatever their size. `audio_fix` is not part of the spec: decisions made with it
+on carry `;audio` in their reason, and an older "original stays" decision is checked once more on its next request
+(`needs_audio_recheck`: a probe, then the audio fix if one is needed).
+
+**Always favor compressed (`video.favor_compressed`, default on).** A query-less video URL (mp4 m4v mov mkv avi wmv
+flv) answers 302 `?transco=<video.format>` in every negotiation mode (Caddy `@nvid` -> media.py `negotiate`; WebM
+only for Chrome / Firefox `<video>` players, MP4 for every client). `?transco=` serves the ready variant, else 302
+`?_v=orig` (queued meanwhile); another format is sent to the configured one. Any other query opts out: `?nocompress`,
+`?raw=1`, `?dl=1`, `?_v=orig`, `?ver=`. The forward is visible on purpose, so the Cloudflare video rewrite
+(`_v=mp4|webm` on query-less URLs) is no longer installed; with the setting off videos are served as uploaded and
+only an explicit `?transco=` or `?_v=` gets the compressed version.
 
 **GPU decoding (`video.gpu_decode`, default on).** While GPU compute is on (`video.encoder` not `cpu`) the source is
 decoded on a GPU as well; with only the encoder on the GPU, software decoding of large sources is most of a job's
@@ -496,7 +514,7 @@ Choose **On demand** or **Automatic** in Media settings, then add `?video=play` 
 player status requests keep the source path and pass through the same Caddy rules. Bare URLs and
 download links retain file responses and HTTP range support. Existing installations keep their complete-file
 strategy until the setting changes. **Precompress uploads** queues complete-file background jobs for new
-uploads through Corium.
+uploads through Theriac.
 
 The timeline probes the source and describes all logical parts without encoding them. Automatic mode
 can use the original for a compatible H.264/AAC MP4 within the playback budget. Otherwise the player
@@ -793,8 +811,8 @@ def ocr_image(img_or_path, conf, tools, where="") -> tuple[str, dict]
               "prewarm_uploads": True, "prewarm_popular": 200, "max_dim": 4096},
     "video": {"enabled": True, "codec": "av1", "crf_av1": 30, "preset_av1": 8, "crf_vp9": 32,
               "encoder": "cpu", "gpu": "auto", "nvenc_cq": 25, "nvenc_preset": "p5",
-              "audio_kbps": 128, "threads": 2, "cpu_pct": 50, "max_seconds": 10800, "max_bytes": 8 << 30,
-              "min_saving": 0.10, "timeout_factor": 15},
+              "audio_kbps": 128, "audio_fix": False, "threads": 2, "cpu_pct": 50, "max_seconds": 10800,
+              "max_bytes": 8 << 30, "min_saving": 0.10, "timeout_factor": 15},
     "scan": {"hold_threshold": "medium", "av_engines": ["defender", "clamav"], "require_av": True,
              "av_categories": ["archive", "pdf", "document", "exec", "svg"], "text_max_bytes": 8 << 20,
              "timeout_s": 1800,

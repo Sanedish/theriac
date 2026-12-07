@@ -1,4 +1,4 @@
-/* Settings › E-mails (mailtpl.py): every message Corium sends, in the look of the error pages with this site's name
+/* Settings › E-mails (mailtpl.py): every message Theriac sends, in the look of the error pages with this site's name
    and accent colour. The owner can replace any part of each one (subject, HTML, CSS, plain text) and sees a live
    preview on sample data. Owner only: a template sees the sign-in codes and reset links it carries. */
 
@@ -38,7 +38,7 @@ function emailsPanel(row) {
   }).join('');
   return alertConfig + `<section class="panel span2">
     <div class="ph"><h5>${icon('mail')}E-mails</h5><span class="small dim">${d.mail_ready ? 'tests go to ' + esc(d.test_to || 'nobody: add an address to your account') : 'delivery isn’t set up (Alerts › Delivery)'}</span></div>
-    <p class="small dim em-intro">Every message Corium sends, in the look of the error pages with this site’s name and accent colour. Change any part of one; the parts you leave alone stay built-in and follow updates.</p>
+    <p class="small dim em-intro">Every message Theriac sends, in the look of the error pages with this site’s name and accent colour. Change any part of one; the parts you leave alone stay built-in and follow updates.</p>
     ${rows}</section>`;
 }
 
@@ -53,7 +53,7 @@ function emBody(k, cur) {
       ${EM_PARTS.map(([p]) => `<div class="em-cm" id="em_cm_${p}" ${EM.tab === p ? '' : 'hidden'}></div>`).join('')}
       <details class="em-help" open><summary>Variables</summary>
         <div class="em-vars">${k.vars.map((v) => `<button class="em-var" data-act="emInsert" data-arg="${esc(v.name)}" title="Insert at the cursor"><code>${esc(emTag(v))}</code><span>${esc(v.desc)}</span></button>`).join('')}</div>
-        <p class="small dim">{{name}} is escaped in the HTML (as is in the subject and text); {{{name}}} works only for the lists Corium builds itself. {{#name}}…{{/name}} shows when the variable is set, {{^name}}…{{/name}} when it isn’t.
+        <p class="small dim">{{name}} is escaped in the HTML (as is in the subject and text); {{{name}}} works only for the lists Theriac builds itself. {{#name}}…{{/name}} shows when the variable is set, {{^name}}…{{/name}} when it isn’t.
           Simple CSS rules (tag, .class, #id) are copied into style attributes when the e-mail goes out; @media rules (dark mode, phones) stay in a style block. Use public https:// addresses for images.</p></details>
     </div>
     <div class="em-prev">

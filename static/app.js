@@ -1,5 +1,5 @@
 'use strict';
-/* Corium - CDN monitor front end. Renders strata.py's /api/* into the Corium System Monitor layout.
+/* Theriac - CDN monitor front end. Renders strata.py's /api/* into the Theriac System Monitor layout.
    Everything that comes from the access log is attacker-controlled (paths, user agents, referrers):
    it only ever reaches the DOM through esc(). Icons: Lucide (ISC), static/icons.svg, inlined into the page by the server. */
 
@@ -113,7 +113,7 @@ const VIEWS = {
   accounts: ['Accounts', 'Users, permissions and storage access', 'key-round'],
   // ponytail: Team (office.js) is hidden for now; to bring it back restore this line and 'office' in NAV_GROUPS
   // office: ['Team', 'People, noticeboard and notes', 'users'],
-  ide: ['Code', 'Edit Corium’s source', 'code'],
+  ide: ['Code', 'Edit Theriac’s source', 'code'],
   settings: ['Settings', 'Your preferences', 'settings'],
   webhooks: ['Webhooks', 'Alerts, status updates and boards for Discord, Slack and more', 'send'],
   // hubs: one sidebar entry, a tab row for their views. S.view is always a view, never a hub.
@@ -197,7 +197,7 @@ const PREFS = {
   view: 'summary', range: 'live', nobots: false, includeEdge: true, rate: 1000, widths: {}, fields: false, scale: null,
   scale115: false, reduceMotion: false, liveMotion: true, detailedLoaders: false, skipPreload: false, theme: 'auto', accent: null, density: 'normal', radius: 1, font: 'archivo',
   zebra: false, navCollapsed: false, navHidden: [], navPinned: [], landing: '', vitals: ['reqs', 'bytes', 'uniq', 'errors', 'latency', 'tunnel'],
-  clock24: true, relTimes: true, hiddenPause: true, notify: false, savedFilters: [], syncPrefs: false, palRecent: [],
+  clock24: true, relTimes: true, hiddenPause: true, savedFilters: [], syncPrefs: false, palRecent: [],
   confirmDelete: true, vitalsAll: false, hubLast: {}, navOpen: {}, privacy: false, dca: true, attnAck: {}, attnIgnore: [], // dca: Dynamic Component Attention; attnAck / attnIgnore: silenced issues (healthSev())
   privStart: 'last', privLevels: {}, // Privacy mode (censor.js): does it start on ('last' = as you left it, 'on', 'off'); per category 'hide' | 'mask' | 'show'
   ...LOOK_DEFAULTS, // Settings › Appearance › Themes (themes.js): every key starts with "look" so it can't clash with S's own state
@@ -429,19 +429,6 @@ function sparkSvg(arr, { w = 240, h = 76, cls = 'spark', max, stroke = 'var(--co
     <polygon points="${areaPts(a, w, h, m)}" fill="color-mix(in srgb, var(--color-text) 11%, transparent)"></polygon>
     <polyline points="${pts(a, w, h, m)}" fill="none" stroke="${stroke}" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>
   </svg>`;
-}
-// multi-series line chart (Analyze › Growth, Network): series [{label, data: [[x, y]], color}]
-function lineChart(series, { h = 180, fmtY = (v) => fmt.n(v), fmtX = (x) => fmt.date(x) } = {}) {
-  const all = series.flatMap((s) => s.data);
-  if (all.length < 2) return '<div class="empty">Not enough data yet. One point is added per day.</div>';
-  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y1 = niceMax(ys, 1), W = 600;
-  const px = (x) => ((x - x0) / Math.max(1, x1 - x0) * W).toFixed(1), py = (y) => (h - (y / y1) * (h - 8)).toFixed(1);
-  return `<svg class="linechart" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none">
-    ${[0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(h * f).toFixed(1)}" y2="${(h * f).toFixed(1)}" stroke="var(--color-neutral-300)" stroke-width="0.5"/>`).join('')}
-    ${series.map((s) => `<polyline points="${s.data.map((p) => px(p[0]) + ',' + py(p[1])).join(' ')}" fill="none" stroke="${s.color || 'var(--color-text)'}" stroke-width="2" vector-effect="non-scaling-stroke"${s.dash ? ' stroke-dasharray="5 4"' : ''}><title>${esc(s.label)}</title></polyline>`).join('')}
-  </svg><div class="axis"><span>${esc(fmtX(x0))}</span><span>max ${esc(fmtY(y1))}</span><span>${esc(fmtX(x1))}</span></div>
-  <div class="legend smt-2">${series.map((s) => `<span><i style="background:${s.color || 'var(--color-text)'};height:3px"></i>${esc(s.label)}</span>`).join('')}</div>`;
 }
 const RANGE_WINDOW = {
   live: [300, 5, 61], '1h': [3600, 60, 61], '6h': [21600, 300, 73], '24h': [86400, 900, 97],
@@ -1264,7 +1251,7 @@ function renderHeader() {
   pbtn.hidden = STATIC_VIEWS.has(S.view);
   patch(pbtn, icon(S.paused ? 'play' : 'pause'));
   pbtn.classList.toggle('on', S.paused);
-  document.title = title + ' · Corium · ' + pvx('host', INST.name || location.host);
+  document.title = title + ' · Theriac · ' + pvx('host', INST.name || location.host);
 }
 function vital(label, unit, val, bar, sub, menu, ic, tip) {
   return `<div class="vital" data-menu="vital" data-arg="${esc(menu || '')}">
@@ -1904,7 +1891,7 @@ function reqFilterBar() {
 }
 // A request's query string. r.qs is what the log kept (core.stored_query: as sent, credentials such as the sig of a
 // signed link replaced by ***). Rows from before that, or with "log_queries": false, only have the r.query flag plus
-// the link modifiers and the tracking tag Corium itself reads: those show "?…".
+// the link modifiers and the tracking tag Theriac itself reads: those show "?…".
 const reqQuery = (r) => (r.qs ? '?' + r.qs : r.query ? '?…' : '');
 function queryParams(qs) {
   const dec = (s) => { try { return decodeURIComponent(s.replace(/\+/g, ' ')); } catch { return s; } };
@@ -2122,7 +2109,7 @@ function vTunnel() {
       error: D.liveError, retryAct: 'retryView', retryArg: 'live',
     },
   });
-  if (!t.up) return `<div class="setup"><h5 class="hot">cloudflared metrics unreachable</h5><p>${esc(t.error)}</p><p>Corium reads <code>${esc(INST.cloudflared_metrics === 'auto' ? 'http://127.0.0.1:20241-20250/metrics (auto)' : INST.cloudflared_metrics)}</code>. If cloudflared restarted on another port, set <code>cloudflared_metrics</code> in <code>${esc(INST.config)}</code>, or pin it with a fixed <code>metrics:</code> address in cloudflared’s config.yml. The Network view can restart the tunnel.</p></div>`;
+  if (!t.up) return `<div class="setup"><h5 class="hot">cloudflared metrics unreachable</h5><p>${esc(t.error)}</p><p>Theriac reads <code>${esc(INST.cloudflared_metrics === 'auto' ? 'http://127.0.0.1:20241-20250/metrics (auto)' : INST.cloudflared_metrics)}</code>. If cloudflared restarted on another port, set <code>cloudflared_metrics</code> in <code>${esc(INST.config)}</code>, or pin it with a fixed <code>metrics:</code> address in cloudflared’s config.yml. The Network view can restart the tunnel.</p></div>`;
   const codes = Object.entries(t.codes || {}).sort((a, b) => b[1] - a[1]);
   const tot = codes.reduce((a, [, v]) => a + v, 0);
   const rows = (t.conns || []).map((c) => ({
@@ -2358,12 +2345,12 @@ function vEdge() {
     <ol>
       <li>Open <b>dash.cloudflare.com → My Profile → API Tokens → Create Token → Custom token</b>.</li>
       <li>Permissions: <code>Zone · Analytics · Read</code> and <code>Zone · Zone · Read</code>. Zone resources: <code>${esc(INST.zone)}</code> only.</li>
-      <li>Put the token in <code>${esc(INST.config)}</code> (or the <code>${esc(INST.token_env)}</code> environment variable) and restart Corium:</li>
+      <li>Put the token in <code>${esc(INST.config)}</code> (or the <code>${esc(INST.token_env)}</code> environment variable) and restart Theriac:</li>
     </ol>
     <pre><code>{
   "cloudflare": { "api_token": "paste-token-here", "zone_name": "${esc(INST.zone)}" }
 }</code></pre>
-    <p class="dim">The Network view lists the other permissions Corium can use.</p>
+    <p class="dim">The Network view lists the other permissions Theriac can use.</p>
     ${e.configured ? `<p class="hot"><b>Last attempt failed:</b> ${esc(e.error)}</p><button class="btn btn-secondary" data-act="edgeRetry">${icon('refresh-cw', 'sm')}Retry now</button>` : ''}
   </div>`;
   if (!e.configured || !e.ok) return setup;
@@ -2611,7 +2598,7 @@ function vSettings() {
     <section class="panel span2">
       <div class="ph"><h5>${icon('palette')}Appearance</h5><span class="small dim">${S.syncPrefs ? '(synced to account)' : 'saved in this browser'}</span></div>
       ${row('Theme', 'Choose between Dark, Light, or Automatic.', seg([['auto', icon('monitor', 'sm') + 'System'], ['light', icon('sun', 'sm') + 'Light'], ['dark', icon('moon', 'sm') + 'Dark']], S.theme, 'setTheme'))}
-      ${row('Accent/Highlight', 'Customize how Corium highlights charts and similar interactions. You can configure this per-instance.',
+      ${row('Accent/Highlight', 'Customize how Theriac highlights charts and similar interactions. You can configure this per-instance.',
         `<span class="row" style="gap:6px">${ACCENTS.map(([c, n]) => `<button class="swatch ${acc.toLowerCase() === c ? 'on' : ''}" style="background:${c}" data-act="setAccent" data-arg="${c}" title="${esc(n)}"></button>`).join('')}
          <input type="color" class="input" data-change="accentPick" value="${esc(acc)}" title="Any colour" aria-label="Accent colour" aria-haspopup="dialog"><button class="pill" data-act="setAccent" data-arg="" title="Back to this site's colour">${icon('rotate-ccw', 'sm')}Site default</button></span>`)}
       ${row('Density', 'Row height in tables and panels.', seg([['compact', 'Compact'], ['normal', 'Normal'], ['comfy', 'Comfortable']], S.density, 'setDensity'))}
@@ -2630,7 +2617,7 @@ function vSettings() {
       <div class="ph"><h5>${icon('maximize-2')}Interface scale</h5><span class="small dim">default ${Math.round(SCALE_DEFAULT * 100)} %</span></div>
       <div class="scale-hero">
         <div><div class="big-num" id="scale-val">${pct} %</div><div class="small dim">${esc(effNote)}</div></div>
-        <div class="scale-demo">Aa<span>Corium body text at the current size</span></div>
+        <div class="scale-demo">Aa<span>Theriac body text at the current size</span></div>
       </div>
       <div class="scale-ctl">
         <button class="pill" data-act="scaleStep" data-arg="-5" title="Smaller">−</button>
@@ -2666,7 +2653,6 @@ function vSettings() {
       ${row('24-hour clock', 'Otherwise 12-hour with AM / PM.', toggle(S.clock24, 'setClock24'))}
       ${row('Relative times', '“5 m ago” instead of a date.', toggle(S.relTimes, 'setRelTimes'))}
       ${row('Ask before deleting', 'Before moving to the trash. Permanent deletes always ask.', toggle(S.confirmDelete, 'setConfirmDelete'))}
-      ${row('Desktop notifications', 'When uploads finish or alerts arrive.', toggle(S.notify, 'setNotify'))}
     </section>
     <section class="panel">
       <div class="ph"><h5>${icon('save')}Preferences</h5></div>
@@ -2706,7 +2692,7 @@ function aboutPanel(row) {
       <div class="about-banner"><div class="about-photo"></div>
         <img class="av lg about-av" src="/media/fallback.jpg" alt="" width="88" height="88" style="object-position:50% 20%">
         <div class="about-body">
-        <div class="cap">Corium is made by:</div><b>Sanedish</b>
+        <div class="cap">Theriac is made by:</div><b>Sanedish</b>
         <p>This interface is a solo passion project, and if you enjoy it, I would love for you to star it on GitHub! It would mean the world to me to get this project out to more people! &lt;3</p>
         <div class="acct-actions"><a class="btn btn-secondary" href="https://github.com/Sanedish/corium" target="_blank" rel="noopener noreferrer">${icon('star', 'sm')}<span>Star on GitHub</span></a></div></div></div>
     </section>
@@ -2976,6 +2962,17 @@ function nodesMatch(a, b) {
   return false;
 }
 
+// what the template rendered into a form field (value attribute, checked attribute, default-selected options,
+// textarea text), as opposed to what the user has typed since
+function sameTemplateValue(a, b) {
+  if (a.tagName === 'SELECT') {
+    const sig = (s) => [...s.options].map((o) => o.value + (o.defaultSelected ? '*' : '')).join('\u0000');
+    return sig(a) === sig(b);
+  }
+  if (a.tagName === 'TEXTAREA') return a.defaultValue === b.defaultValue;
+  return a.getAttribute('value') === b.getAttribute('value') && a.hasAttribute('checked') === b.hasAttribute('checked');
+}
+
 function morphNode(oldNode, newNode) {
   if (oldNode.nodeType === Node.TEXT_NODE) {
     if (newNode.nodeType === Node.TEXT_NODE && oldNode.textContent !== newNode.textContent) {
@@ -2985,7 +2982,13 @@ function morphNode(oldNode, newNode) {
   }
   if (oldNode.nodeType !== Node.ELEMENT_NODE || newNode.nodeType !== Node.ELEMENT_NODE) return;
 
-  // 1. Sync attributes
+  // A field the user edited (data-dirty, set by the input/change listeners) keeps its text through redraws, but only
+  // while the template still renders the same value for it: a different template value means another record or newly
+  // saved data, and then the template wins. Compared before step 1, which brings the value attributes in line.
+  const isField = oldNode.tagName === 'INPUT' || oldNode.tagName === 'TEXTAREA' || oldNode.tagName === 'SELECT';
+  if (isField && oldNode.dataset.dirty === '1' && !sameTemplateValue(oldNode, newNode)) delete oldNode.dataset.dirty;
+
+  // 1. Sync attributes (data-dirty is client state that no template emits: it stays until cleared above or on save)
   const oldAttrs = oldNode.attributes;
   const newAttrs = newNode.attributes;
   for (let i = 0; i < newAttrs.length; i++) {
@@ -2996,7 +2999,7 @@ function morphNode(oldNode, newNode) {
   }
   for (let i = oldAttrs.length - 1; i >= 0; i--) {
     const attr = oldAttrs[i];
-    if (!newNode.hasAttribute(attr.name)) {
+    if (!newNode.hasAttribute(attr.name) && attr.name !== 'data-dirty') {
       oldNode.removeAttribute(attr.name);
     }
   }
@@ -3004,7 +3007,7 @@ function morphNode(oldNode, newNode) {
   // 2. Form controls & media: update without losing focus, state, or re-decoding images
   const isInput = oldNode.tagName === 'INPUT' || oldNode.tagName === 'TEXTAREA';
   // Keep unsaved inputs (selected files, user-edited controls, branding) through background redraws.
-  if (isInput && (oldNode.type === 'file' || oldNode.dataset?.dirty === '1' || (oldNode.id.startsWith('br_') && oldNode.id === newNode.id))) return;
+  if (isInput && (oldNode.type === 'file' || oldNode.dataset.dirty === '1' || (oldNode.id.startsWith('br_') && oldNode.id === newNode.id))) return;
   if (isInput) {
     if (oldNode !== document.activeElement && oldNode.value !== newNode.value) {
       oldNode.value = newNode.value;
@@ -3013,7 +3016,7 @@ function morphNode(oldNode, newNode) {
       oldNode.checked = newNode.checked;
     }
   } else if (oldNode.tagName === 'SELECT') {
-    if (oldNode.dataset?.dirty === '1') return;
+    if (oldNode.dataset.dirty === '1') return;
     if (oldNode !== document.activeElement && oldNode.value !== newNode.value) {
       oldNode.value = newNode.value;
     }
@@ -3192,40 +3195,77 @@ function renderOverlay() {
   }
 }
 
-/* toasts: note(msg) or note(msg, {err, ms, action: {label, run}}) - a stack in the corner, with an optional button */
+/* toasts: note(msg) or note(msg, {err, ms, action: {label, run}}) - a stack in the corner, with an optional button.
+   A caught Error goes in as is (note(e)): get() and post() throw the server's own wording, which says nothing about
+   being a failure, so the Error itself is what marks the toast as one. */
 let toastSeq = 0;
 const TOASTS = new Map();
 function note(msg, o = {}) {
+  const thrown = msg instanceof Error;
+  if (thrown) msg = msg.message || 'Something went wrong';
   // Most callers pass only the error text, so retry loading the page unless they supply an action.
   if (!o.action && /\bfailed to fetch\b/i.test(String(msg))) {
     o = { ...o, err: true, action: { label: 'Retry', run: () => location.reload() } };
   }
-  const isErr = !!(o.err || /^(error|failed|cannot|could not|couldn['’]t)/i.test(String(msg)));
+  const isErr = !!(thrown || o.err || /^(error|failed|cannot|could not|couldn['’]t)/i.test(String(msg)));
   const html = privatize(`<span>${esc(msg)}</span>${o.action ? `<button type="button" class="tb">${esc(o.action.label)}</button>` : ''}<button type="button" class="tx" title="Dismiss" aria-label="Dismiss notification">${icon('x', 'sm')}</button>`);
-  for (const [eid, existing] of TOASTS.entries()) {
-    if (existing.dataset.key === (isErr ? '1:' : '0:') + msg) return () => { if (TOASTS.has(eid)) { TOASTS.delete(eid); existing.remove(); } };
+  const key = (isErr ? '1:' : '0:') + msg;
+  const ms = o.ms ?? (isErr ? 0 : (o.action ? 9000 : 4000));
+  announce(msg, isErr);
+  for (const existing of TOASTS.values()) {
+    if (existing.dataset.key !== key) continue;
+    // the same message again (a second 'Saved'): it gets its full time back and a pulse, so it reads as new feedback
+    clearTimeout(existing.toastTimer);
+    if (ms > 0) existing.toastTimer = setTimeout(existing.toastClose, ms);
+    existing.classList.remove('m-again'); void existing.offsetWidth; existing.classList.add('m-again');
+    return existing.toastClose;
   }
   const id = ++toastSeq;
   const el = document.createElement('div');
   el.className = 'toast' + (isErr ? ' err' : '');
-  el.dataset.key = (isErr ? '1:' : '0:') + msg;
-  el.setAttribute('role', isErr ? 'alert' : 'status');
-  el.setAttribute('aria-live', isErr ? 'assertive' : 'polite');
+  el.dataset.key = key;
   el.innerHTML = html;
-  const close = () => { if (!TOASTS.has(id)) return; TOASTS.delete(id); el.remove(); };
+  const close = () => { if (!TOASTS.has(id)) return; TOASTS.delete(id); clearTimeout(el.toastTimer); el.remove(); };
+  el.toastClose = close;
   if (o.action) el.querySelector('.tb').onclick = () => { close(); o.action.run(); };
   el.querySelector('.tx').onclick = close;
   const box = $('#toasts');
   box.appendChild(el);
   TOASTS.set(id, el);
   while (TOASTS.size > 5) { const [k, v] = TOASTS.entries().next().value; TOASTS.delete(k); v.remove(); }
-  const ms = o.ms ?? (isErr ? 0 : (o.action ? 9000 : 4000));
-  if (ms > 0) setTimeout(close, ms);
+  if (ms > 0) el.toastTimer = setTimeout(close, ms);
   return close;
 }
-function notifyDesktop(title, body) {
-  if (!S.notify || !('Notification' in window) || Notification.permission !== 'granted' || document.visibilityState === 'visible') return;
-  try { new Notification(title, { body, icon: '/favicon.ico' }); } catch { /* not allowed */ }
+// Screen readers hear toasts through the two live regions in index.html, which exist before anything is said into
+// them: a role=status node inserted together with its text is often not announced. Emptying the region first makes
+// a repeated message speak again.
+function announce(text, urgent) {
+  const r = document.getElementById(urgent ? 'sr-alert' : 'sr-status');
+  if (!r) return;
+  text = pvOn() ? pvPlain(String(text)) : String(text);
+  r.textContent = '';
+  clearTimeout(r.announceTimer);
+  r.announceTimer = setTimeout(() => { r.textContent = text; }, 60);
+}
+// in-form validation: the message stays next to the field (aria-invalid, aria-describedby) until it is edited,
+// instead of a toast that is gone before the form is fixed
+function fieldError(input, msg) {
+  if (!input) return note(msg, { err: true });
+  const id = (input.id || 'field') + '-err';
+  let m = document.getElementById(id);
+  if (!m) { m = document.createElement('div'); m.id = id; m.className = 'field-err small hot'; m.setAttribute('role', 'alert'); input.insertAdjacentElement('afterend', m); }
+  m.textContent = msg;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', id);
+  input.addEventListener('input', () => { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); m.remove(); }, { once: true });
+  input.focus();
+}
+// One action at a time for a whole panel (accounts, team board): state.busy names the running action, so the panel
+// renders its buttons disabled and the running one as 'Working…' meanwhile. A failure becomes an error toast.
+async function exclusive(state, name, fn) {
+  if (state.busy) return;
+  state.busy = name; render(true);
+  try { await fn(); } catch (e) { note(e); } finally { state.busy = ''; render(true); }
 }
 async function copy(text, what) {
   if (pvOn()) { // privacy mode: what leaves the page is masked like what is on it
@@ -3426,13 +3466,6 @@ const ACT = {
   setClock24(v) { setPref('clock24', !!v); },
   setRelTimes(v) { setPref('relTimes', !!v); },
   setConfirmDelete(v) { setPref('confirmDelete', !!v); },
-  async setNotify(v) {
-    if (v && 'Notification' in window && Notification.permission !== 'granted') {
-      const p = await Notification.requestPermission().catch(() => 'denied');
-      if (p !== 'granted') { note('This browser refused notifications'); return render(true); }
-    }
-    setPref('notify', !!v);
-  },
   async setSync(v) { S.syncPrefs = !!v; persist(); if (v) { await pushPrefs(); note('Preferences now sync to your account'); } render(true); },
   vitalSlot(v, el) { const i = +el.dataset.arg; const list = (S.vitals || []).slice(); while (list.length <= i) list.push(''); list[i] = v; S.vitals = list.filter(Boolean); persist(); render(true); },
   vitalsReset() { S.vitals = PREFS.vitals.slice(); persist(); render(true); },
@@ -3448,12 +3481,12 @@ const ACT = {
   prefsImport() {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
     inp.onchange = async () => {
-      try { const o = JSON.parse(await inp.files[0].text()); Object.entries(o).forEach(([k, v]) => { if (Object.hasOwn(PREFS, k)) S[k] = v; }); cleanWidths(); persist(); applyScale(); applyAppearance(); render(true); note('Preferences imported'); } catch (e) { note('Not a Corium preferences file', { err: true }); }
+      try { const o = JSON.parse(await inp.files[0].text()); Object.entries(o).forEach(([k, v]) => { if (Object.hasOwn(PREFS, k)) S[k] = v; }); cleanWidths(); persist(); applyScale(); applyAppearance(); render(true); note('Preferences imported'); } catch (e) { note('Not a Theriac preferences file', { err: true }); }
     };
     inp.click();
   },
   async resetPrefs() {
-    const ok = await ask({ kicker: 'Reset preferences', title: 'Reset every Corium preference in this browser?', ok: 'Reset', text: 'Everything on the Settings page goes back to its default. Only this browser changes.' });
+    const ok = await ask({ kicker: 'Reset preferences', title: 'Reset every Theriac preference in this browser?', ok: 'Reset', text: 'Everything on the Settings page goes back to its default. Only this browser changes.' });
     if (!ok) return;
     try { Object.keys(localStorage).filter((k) => k.startsWith('strata:')).forEach((k) => localStorage.removeItem(k)); } catch { /* ignore */ }
     if (S.syncPrefs) { try { await post('/api/prefs', { prefs: {}, ts: Date.now() / 1000 }); } catch { /* ignore */ } }
@@ -3516,6 +3549,7 @@ document.addEventListener('keydown', (e) => {
 
 function ask(o) {
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (S.dialog) S.dialog.resolve(null); // a dialog replaced by another counts as cancelled, so nothing waits on it forever
   return new Promise((resolve) => { S.dialog = Object.assign({}, o, { resolve, opener }); S.menu = null; renderOverlay(); });
 }
 
@@ -3598,7 +3632,7 @@ const MENUS = {
     ] };
   },
   site() {
-    return { kicker: 'Corium · ' + (INST.id || 'instance'), title: INST.name || location.host, items: [
+    return { kicker: 'Theriac · ' + (INST.id || 'instance'), title: INST.name || location.host, items: [
       ...(INST.siblings || []).map((s) => item('Open ' + s.name, '↗', () => ACT.openSibling(s.url), { icon: 'external-link' })),
       item('Instance & system', '', () => go('system'), { sep: !!(INST.siblings || []).length, icon: 'cpu' }),
       item('Network & tunnel', '', () => go('network'), { icon: 'globe' }),
@@ -3623,7 +3657,7 @@ const MENUS = {
     return { kicker: 'Refresh rate', title: 'Currently ' + S.rate + ' ms', items: RATES.map((r, i) => item(r + ' ms' + (r === S.rate ? '  ·  current' : ''), i === 0 ? 'fastest' : i === RATES.length - 1 ? 'calmest' : '', () => { S.rate = r; persist(); render(); })) };
   },
 };
-function appMenu(kicker = 'Corium', title = INST.name || 'CDN Monitor') {
+function appMenu(kicker = 'Theriac', title = INST.name || 'CDN Monitor') {
   return { kicker, title, items: [
     item('Summary', 'g s', () => go('summary'), { icon: 'layout-dashboard' }), item('Requests', 'g r', () => go('requests'), { icon: 'activity' }), item('Files', 'g f', () => go('files'), { icon: 'folder-open' }),
     item(S.nobots ? 'Include bots in stats' : 'Exclude bots from stats', 'B', () => ACT.bots(), { sep: true, icon: 'bot' }),
@@ -3713,6 +3747,9 @@ function paletteCmds0() {
 
 /* ------------------------------------------------------------------ events */
 
+// An action that is still running is not started again for the same control (same act and arg): Enter pressed twice
+// or held down fires click as often as a double click does, and pointer-events: none on [aria-busy] stops only the mouse.
+const RUNNING_ACTS = new Set();
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -3720,8 +3757,16 @@ document.addEventListener('click', (e) => {
   if (!fn) return;
   if (el.dataset.act !== 'noop') e.preventDefault();
   if (el.dataset.act === 'noop') { e.stopPropagation(); return; }
+  if (el.getAttribute('aria-disabled') === 'true') return;
+  const key = el.dataset.act + '\u0000' + (el.dataset.arg ?? '');
+  if (RUNNING_ACTS.has(key)) return;
   const r = fn(el.dataset.arg, el, e);
-  if (r && typeof r.then === 'function' && window.MOTION) window.MOTION.busy(el, r);
+  if (r && typeof r.then === 'function') {
+    RUNNING_ACTS.add(key);
+    const done = () => { RUNNING_ACTS.delete(key); };
+    r.then(done, done);
+    if (window.MOTION) window.MOTION.busy(el, r);
+  }
 });
 // toggles / selects with data-change="action": the action gets the new value (checkbox -> boolean)
 document.addEventListener('change', (e) => {

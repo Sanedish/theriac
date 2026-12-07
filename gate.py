@@ -1,4 +1,4 @@
-"""Corium gate: the login in front of proxied services (proxy drives with access = "login").
+"""Theriac gate: the login in front of proxied services (proxy drives with access = "login").
 
 rules.render_service() puts this inside the drive's own `handle` block, before its reverse_proxy:
     <prefix>/__strata_gate/*  -> this server (login form, logout)
@@ -147,7 +147,7 @@ button{width:100%%;margin-top:18px;padding:11px;border:0;border-radius:9px;backg
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Corium"
+    server_version = "Theriac"
     sys_version = ""
     protocol_version = "HTTP/1.1"
     timeout = 20
@@ -302,7 +302,10 @@ class Handler(BaseHTTPRequestHandler):
             db.close()
         if not _DUMMY:
             _DUMMY.append(auth.hash_password(secrets.token_urlsafe(16)))
-        ok = auth.verify_password(f.get("password", ""), row[0] if row else _DUMMY[0]) and bool(row)
+        try:
+            ok = auth.verify_password(f.get("password", ""), row[0] if row else _DUMMY[0]) and bool(row)
+        except auth.Busy:
+            return self.login_form(m, host, "Too many sign-ins at once - try again in a moment.", 429, nxt)
         if ok and row[1]:
             with _TOTP_LOCK:
                 step = auth.totp_verify(row[1], f.get("code", ""), TOTP_LAST.get((m["id"], user), 0))

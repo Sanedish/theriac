@@ -214,7 +214,7 @@ def sync():
     if ips and not lst:
         try:
             lst = call("POST", "/accounts/%s/rules/lists" % acct,
-                       {"name": LIST_NAME, "kind": "ip", "description": "Managed by Corium - edits are overwritten"})["result"]
+                       {"name": LIST_NAME, "kind": "ip", "description": "Managed by Theriac - edits are overwritten"})["result"]
         except CFError as e:
             if e.status != 400 or 10019 not in e.codes:
                 raise
@@ -232,12 +232,12 @@ def sync():
         raise CFError(400, "Cloudflare's list quota is full and the blocked IPs exceed the inline WAF rule limit")
     skipped += sk
     if ex:
-        want.append({"ref": REF_BLOCK, "description": "Corium blacklist - block (managed by Corium)", "expression": ex,
+        want.append({"ref": REF_BLOCK, "description": "Theriac blacklist - block (managed by Theriac)", "expression": ex,
                      "action": "block", "enabled": True})
     ex, sk = expression(chal)
     skipped += sk
     if ex:
-        want.append({"ref": REF_CHALLENGE, "description": "Corium blacklist - challenge (managed by Corium)",
+        want.append({"ref": REF_CHALLENGE, "description": "Theriac blacklist - challenge (managed by Theriac)",
                      "expression": ex, "action": "managed_challenge", "enabled": True})
     try:
         rs = call("GET", "/zones/%s/rulesets/phases/%s/entrypoint" % (zone, PHASE))["result"]
@@ -265,14 +265,14 @@ def sync():
 
 
 def sync_previews():
-    """One cache rule: link-preview crawlers skip the edge cache on file types that get a Corium card, so they reach
+    """One cache rule: link-preview crawlers skip the edge cache on file types that get a Theriac card, so they reach
     Caddy (which answers them with a preview page) instead of a copy of the file Cloudflare cached for people.
     Pictures, videos and web pages are left alone (the platforms embed those themselves), and the card image
     (?card=1) stays cached. Files for people are unaffected."""
     zone = zone_id()
     bots = " or ".join('lower(http.user_agent) contains %s' % cf_str(b) for b in core.EMBED_RE.pattern.split("|"))
     native = " ".join(cf_str(e) for e in rules.PREVIEW_NATIVE)
-    want = {"ref": REF_PREVIEWS, "description": "Corium link previews - crawlers bypass the cache (managed by Corium)",
+    want = {"ref": REF_PREVIEWS, "description": "Theriac link previews - crawlers bypass the cache (managed by Theriac)",
             "expression": '(%s) and http.request.uri.path.extension ne "" and not lower(http.request.uri.path.extension) in {%s}'
                           ' and not http.request.uri.query contains "card="' % (bots, native),
             "action": "set_cache_settings", "action_parameters": {"cache": False}, "enabled": True}
@@ -343,7 +343,7 @@ def sync_challenge():
 
 
 def _challenge_rule(zone, ex):
-    want = {"ref": REF_CHALLENGE_CACHE, "description": "Corium bot protection - challenged paths skip the edge cache (managed by Corium)",
+    want = {"ref": REF_CHALLENGE_CACHE, "description": "Theriac bot protection - challenged paths skip the edge cache (managed by Theriac)",
             "expression": ex, "action": "set_cache_settings", "action_parameters": {"cache": False}, "enabled": True}
     try:
         rs = call("GET", "/zones/%s/rulesets/phases/%s/entrypoint" % (zone, CACHE_PHASE))["result"]

@@ -1,6 +1,6 @@
-"""Corium Transform lyrics lookup - server-side public lyrics service lookup (LRCLIB).
+"""Theriac Transform lyrics lookup - server-side public lyrics service lookup (LRCLIB).
 
-Reached via `?lyrics=1` on audio files when `audio_player.auto_lyrics` is enabled in Corium's
+Reached via `?lyrics=1` on audio files when `audio_player.auto_lyrics` is enabled in Theriac's
 Settings > Audio Player (off by default). Local lyrics (embedded ID3/Vorbis/MP4 tags and
 sidecar .lrc / .txt files) are handled directly by player/player.html without external requests.
 """
@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -18,10 +19,15 @@ import audiocard
 
 CACHE_HIT_TTL = 7 * 86400
 CACHE_MISS_TTL = 6 * 3600
+CACHE_ERROR_TTL = 600     # a failed lookup is not repeated for this track for 10 minutes ...
+ERROR_BACKOFF_S = 60      # ... nor any lookup for a minute: LRCLIB rate-limiting us must not be answered with more
 MAX_RESP_BYTES = 512 * 1024
 TIMEOUT_S = 6
-USER_AGENT = "Corium/1.0 (+https://github.com/Sanedish/corium)"
+USER_AGENT = "Theriac/1.0 (+https://github.com/Sanedish/corium)"
 _LOCK = threading.Semaphore(2)
+_FLIGHT_LOCK = threading.Lock()
+_IN_FLIGHT = {}           # cache key -> {"done": Event, "payload": ...}: one outbound lookup per track at a time
+_backoff = {"until": 0.0}
 
 
 def _guess_from_name(path):
@@ -118,23 +124,54 @@ def lookup(path, st, c, requester=_http_json):
         json.dumps([title.lower(), artist.lower(), album.lower(), int(round(duration)), st.st_size], ensure_ascii=False).encode()
     ).hexdigest()[:24]
     cpath = os.path.join(cache_dir, key + ".json") if cache_dir else ""
-    now = time.time()
-    if cpath and os.path.isfile(cpath):
-        try:
-            with open(cpath, encoding="utf-8") as f:
-                cached = json.load(f)
-            ttl = CACHE_HIT_TTL if cached.get("found") else CACHE_MISS_TTL
-            if now - float(cached.get("ts") or 0) < ttl:
-                return dict(cached["payload"], allowed=True)
-        except Exception:
-            pass
+    cached = _read_cache(cpath)
+    if cached:
+        return cached
+    with _FLIGHT_LOCK:
+        slot = _IN_FLIGHT.get(key)
+        leader = slot is None
+        if leader:
+            slot = _IN_FLIGHT[key] = {"done": threading.Event(), "payload": None}
+    if not leader:   # the same track is being looked up right now: share that answer
+        slot["done"].wait(4 * TIMEOUT_S)
+        return slot["payload"] or dict(ERROR_PAYLOAD)
+    try:
+        slot["payload"] = payload = _fetch(title, artist, album, duration, cache_dir, cpath, requester)
+        return payload
+    finally:
+        with _FLIGHT_LOCK:
+            _IN_FLIGHT.pop(key, None)
+        slot["done"].set()
 
+
+ERROR_PAYLOAD = {"allowed": True, "synced": None, "plain": None, "instrumental": False, "source": "error"}
+
+
+def _read_cache(cpath):
+    if not cpath or not os.path.isfile(cpath):
+        return None
+    try:
+        with open(cpath, encoding="utf-8") as f:
+            cached = json.load(f)
+        ttl = CACHE_ERROR_TTL if cached.get("error") else CACHE_HIT_TTL if cached.get("found") else CACHE_MISS_TTL
+        if time.time() - float(cached.get("ts") or 0) < ttl:
+            return dict(cached["payload"], allowed=True)
+    except Exception:
+        pass
+    return None
+
+
+def _fetch(title, artist, album, duration, cache_dir, cpath, requester):
+    now = time.time()
+    if now < _backoff["until"]:
+        return dict(ERROR_PAYLOAD)
+    error = False
     with _LOCK:
         try:
             hit = fetch_lrclib(title, artist, album, duration, requester=requester)
         except Exception:
-            return {"allowed": True, "synced": None, "plain": None, "instrumental": False, "source": "error"}
-
+            hit, error = None, True
+            _backoff["until"] = time.time() + ERROR_BACKOFF_S
     synced = (hit.get("syncedLyrics") or "").strip() or None if hit else None
     plain = (hit.get("plainLyrics") or "").strip() or None if hit else None
     instrumental = bool(hit.get("instrumental")) if hit else False
@@ -144,15 +181,20 @@ def lookup(path, st, c, requester=_http_json):
         "synced": synced,
         "plain": plain,
         "instrumental": instrumental,
-        "source": "lrclib" if found else "none",
+        "source": "error" if error else "lrclib" if found else "none",
     }
     if cpath:
+        tmp = None
         try:
             os.makedirs(cache_dir, exist_ok=True)
-            tmp = cpath + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"ts": now, "found": found, "payload": payload}, f, ensure_ascii=False)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=cache_dir, suffix=".tmp", delete=False) as f:
+                tmp = f.name
+                json.dump({"ts": now, "found": found, "error": error, "payload": payload}, f, ensure_ascii=False)
             os.replace(tmp, cpath)
         except OSError:
-            pass
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
     return payload

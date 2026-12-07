@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import zipfile
 from email.message import Message
 from unittest import mock
@@ -223,7 +224,7 @@ class StorageTests(unittest.TestCase):
 
 class IdentityTests(unittest.TestCase):
     def test_installer_detects_vulnerable_pillow_versions(self):
-        versions = {"brotli": "1.2.1", "zstandard": "0.25.0", "Pillow": "11.0.0", "qrcode": "8.2", "pypdf": "6.10.2"}
+        versions = {"brotli": "1.2.1", "zstandard": "0.25.0", "Pillow": "11.0.0", "qrcode": "8.2", "pypdf": "7.1.1"}
         with mock.patch("importlib.util.find_spec", return_value=True), mock.patch("importlib.metadata.version", side_effect=versions.get):
             self.assertEqual(setup.package_problems(), ["Pillow 11.0.0 (need >=13.0.0)"])
             versions["Pillow"] = "13.0.0.dev0"
@@ -232,6 +233,8 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(setup.package_problems(), [])
             versions["brotli"] = "1.2.0"
             self.assertEqual(setup.package_problems(), ["brotli 1.2.0 (need >=1.2.1)"])
+            versions["brotli"], versions["pypdf"] = "1.2.1", "6.10.2"  # public PDFs are parsed in-process: DoS CVEs matter
+            self.assertEqual(setup.package_problems(), ["pypdf 6.10.2 (need >=7.1.1)"])
 
     def test_session_revocation_is_case_insensitive(self):
         s = auth.Sessions(1)
@@ -313,6 +316,62 @@ class TrafficTests(unittest.TestCase):
             self.assertEqual(window["ttfb"]["samples"], 1)
             self.assertLess(window["ttfb"]["p95_ms"], 15)
             self.assertGreater(window["p95"], 10_000)
+
+
+class FilesHardeningTests(unittest.TestCase):
+    """December 2026 audit, files group: trash links, upload overwrites, decompression bombs, regex engines, aliases."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=HOME.name)
+        self.addCleanup(self.temp.cleanup)
+        self.root = pathlib.Path(self.temp.name, "drive")
+        self.root.mkdir()
+        self.m = {"id": 1, "name": "Audit", "path": str(self.root), "kind": "files", "prefix": "/", "hosts": ["test.example"]}
+        patch = mock.patch.object(files, "get_mount", return_value=self.m)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_every_path_validator_refuses_the_same_windows_names(self):
+        import media_bridge
+        import extract  # media/ is on sys.path once media_bridge is imported
+        for name in ("CONIN$", "conout$.txt", "CLOCK$", "COM0", "LPT¹.log", "CON .txt", "a\x7fb", "x.", "x ",
+                     "a:b", "a\\b", "nul"):
+            with self.subTest(name=name):
+                with self.assertRaises(files.FileError):
+                    files.parts_of("/dir/" + name)
+                self.assertEqual(media_config.resolve(self.m, "/dir/" + urllib.parse.quote(name)), (None, None))
+                self.assertEqual(transform.resolve(self.m, "/dir/" + urllib.parse.quote(name)), (None, None))
+                with self.assertRaises(ValueError):
+                    media_bridge._path("/dir/" + name)
+                if "\\" not in name:  # a separator inside archives, like "/"
+                    self.assertIsNone(extract.check_name("dir/" + name)[0])
+        self.assertEqual(files.parts_of("/dir/console.txt"), ["dir", "console.txt"])
+
+    link = StorageTests.link
+
+    def test_trash_never_follows_a_link_out_of_the_batch(self):
+        outside = pathlib.Path(self.temp.name, "outside")
+        outside.mkdir()
+        (outside / "secret.txt").write_text("secret")
+        (self.root / "folder").mkdir()
+        (self.root / "folder" / "kept.txt").write_text("kept")
+        self.link(self.root / "folder" / "j", outside, True)
+        with mock.patch.object(files, "sync_bin"):
+            batch = files.delete("audit", 1, ["/folder"])["batch"]
+            with self.assertRaises(files.FileError) as caught:  # restore would move the outside file into the drive
+                files.restore(1, batch, "/folder/j/secret.txt")
+            self.assertEqual(caught.exception.code, 403)
+            with self.assertRaises(files.FileError) as caught:  # only binned items (and what is inside them)
+                files.restore(1, batch, "/elsewhere.txt")
+            self.assertEqual(caught.exception.code, 404)
+            r = files.trash_delete(1, [{"batch": batch, "path": "/folder/j/secret.txt"}])
+            self.assertEqual(r["deleted"], 0)
+            self.assertEqual((outside / "secret.txt").read_text(), "secret")
+            self.assertFalse((self.root / "folder").exists())
+            r = files.trash_delete(1, [{"batch": batch, "path": "/folder"}])  # the link goes, never its target
+            self.assertEqual(r["deleted"], 1)
+        self.assertEqual((outside / "secret.txt").read_text(), "secret")
+        self.assertFalse((self.root / files.TRASH / batch).exists())
 
 
 if __name__ == "__main__":

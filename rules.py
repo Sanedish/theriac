@@ -41,7 +41,7 @@ import gate
 import media_transcode
 from core import CFG, connect, get_meta, log, rows_of, set_meta
 
-try:  # Corium Media (media_rules.py, media/DESIGN.md): optional - while it is off or missing, render() is unchanged
+try:  # Theriac Media (media_rules.py, media/DESIGN.md): optional - while it is off or missing, render() is unchanged
     import media_rules
 except Exception:
     media_rules = None
@@ -108,8 +108,9 @@ PLAYER_HEADERS = ("X-Strata-Player-Dir", "X-Strata-Player-Bg", "X-Strata-Player-
                   "X-Strata-Watermark")
 # set by Caddy for gallery/gallery.html: the folder's URL path, and what its listing must leave out (see listing_filter)
 GALLERY_HEADERS = ("X-Strata-Gallery-Path", "X-Strata-Gallery-Hide", "X-Strata-Gallery-Allow")
+INTERNAL_HEADER_PREFIX = "X-Strata-"  # request headers only the generated config sets; every client copy is stripped
 PREVIEW_UA = "(?i)" + core.EMBED_RE.pattern  # link-preview crawlers (Discord, Slack, Telegram, X, WhatsApp...)
-# file types the platforms embed themselves (pictures, videos, web pages): every other file gets a Corium card
+# file types the platforms embed themselves (pictures, videos, web pages): every other file gets a Theriac card
 PREVIEW_NATIVE = ("jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "avif", "svg", "ico", "heic", "mp4",
                   "webm", "mov", "m4v", "mkv", "avi", "ogv", "html", "htm", "xhtml")
 PREVIEW_NATIVE_RX = r"(?i)\.(%s)$" % "|".join(PREVIEW_NATIVE)
@@ -250,7 +251,7 @@ def clean_hosts(v):
 
 
 def own_addresses():
-    """Every address of this PC: a service there could be Corium's or Caddy's own admin side."""
+    """Every address of this PC: a service there could be Theriac's or Caddy's own admin side."""
     addrs = {"127.0.0.1", "::1"}
     for fn in (lambda: [a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None)],
                lambda: socket.gethostbyname_ex(socket.gethostname())[2]):
@@ -281,7 +282,7 @@ def clean_upstream(v):
                          "127/8, fc00::/7) - not %s" % ip)
     canon = ("[%s]" % ip if ip.version == 6 else str(ip)) + ":%d" % port
     if ip.is_loopback or str(ip) in own_addresses():
-        # services on this PC (e.g. localhost:1234) are fine - except the reserved ports where Corium, Caddy, the
+        # services on this PC (e.g. localhost:1234) are fine - except the reserved ports where Theriac, Caddy, the
         # tunnel's metrics, monitoring or remote access live (network.reserved_ports); those only with an explicit
         # proxy_local_allow entry in strata.json, deliberately not settable from the UI or the API
         import network
@@ -291,9 +292,9 @@ def clean_upstream(v):
             if am:
                 allowed.add(int(am.group(4)))
         if port in network.reserved_ports() and port not in allowed:
-            raise ServeError("%s is reserved on this PC (Corium, Caddy, tunnel metrics, monitoring or remote access "
+            raise ServeError("%s is reserved on this PC (Theriac, Caddy, tunnel metrics, monitoring or remote access "
                              "listen there) - refused. If you really mean it, add \"127.0.0.1:%d\" to proxy_local_allow "
-                             "in strata.json (on purpose not possible from the UI or the API) and restart Corium."
+                             "in strata.json (on purpose not possible from the UI or the API) and restart Theriac."
                              % (canon, port))
     return canon
 
@@ -410,7 +411,7 @@ def clean_ips(v, allow_private=True):
         except ValueError:
             raise ServeError("not an IP or CIDR range: %s" % s)
         if not allow_private and any(net.overlaps(n) for n in NEVER_NETS):
-            raise ServeError("refusing to block loopback addresses (%s) - Corium's own health checks use them" % s)
+            raise ServeError("refusing to block loopback addresses (%s) - Theriac's own health checks use them" % s)
         out.append(str(net.network_address) if net.num_addresses == 1 else str(net))
     return list(dict.fromkeys(out))
 
@@ -651,7 +652,7 @@ def site(db):
 
 def seed(db):
     """First run of an instance: a files drive on the first storage path for the CDN hostnames, the public
-    statistics page (Corium Telemetry) on stats.<zone>, and the built-in hiding rules."""
+    statistics page (Theriac Telemetry) on stats.<zone>, and the built-in hiding rules."""
     if db.execute("SELECT count(*) FROM mount").fetchone()[0]:
         return False
     t = now()
@@ -668,14 +669,14 @@ def seed(db):
         rows.append((1, "Storage", "files", CFG["storage_paths"][0], "/", cdn, BROWSER_REVALIDATE, 1, 0, 1, 10,
                      "first storage path of this instance"))
     if sh:
-        rows.append((3, "Public statistics", "proxy", tele, "/", [sh], "", 0, 0, 0, 20, "Corium Telemetry"))
+        rows.append((3, "Public statistics", "proxy", tele, "/", [sh], "", 0, 0, 0, 20, "Theriac Telemetry"))
     for mid, name, kind, path, prefix, hosts, cache, pre, browse, tf, sort, note in rows:
         db.execute("INSERT INTO mount(id,name,kind,path,prefix,hosts,cache,edge_cache,precompress,browse,transforms,"
                    "enabled,sort,note,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)",
                    [mid, name, kind, path, prefix, json.dumps(hosts), cache, EDGE_LONG if kind == "files" else "",
                     pre, browse, tf, sort, note, t, t])
     for sort, name, pats, action, note in [
-            (0, "Hide dot-files", ["re:/\\."], "hide", "built in: .env, .git, Corium's own .strata-* folders"),
+            (0, "Hide dot-files", ["re:/\\."], "hide", "built in: .env, .git, Theriac's own .strata-* folders"),
             (1, "Hide Windows system folders", ["/System*", "/$RECYCLE.BIN*"], "hide", "built in")]:
         db.execute("INSERT INTO rule(name,mount,patterns,action,params,enabled,sort,note,builtin,created,updated) "
                    "VALUES(?,?,?,?,?,1,?,?,1,?,?)", [name, None, json.dumps(pats), action, "{}", sort, note, t, t])
@@ -1019,7 +1020,7 @@ MEDIA_ERRORS = set()
 
 
 def media(name, *a):
-    """Corium Media hook (media_rules.hook): None while media is off or media_rules is missing. A failure is logged
+    """Theriac Media hook (media_rules.hook): None while media is off or media_rules is missing. A failure is logged
     (once per message) and never raised, so render() / apply() then behave exactly as without media."""
     if media_rules is None:
         return None
@@ -1228,7 +1229,7 @@ def render_players(o, rules, mounts):
 
 
 def scan_gate(m):
-    """(media's /_scan URL, regex of the extensions it gates) when Corium Media's scan gate covers drive m, else ("", "").
+    """(media's /_scan URL, regex of the extensions it gates) when Theriac Media's scan gate covers drive m, else ("", "").
     A folder card asks the gate before drawing a picture, since a held or pending picture answers 403 / 503 when
     opened. If media's settings can't be read, a regex that gates every name, so the card draws no pictures."""
     if media_rules is None or m["kind"] != "files":
@@ -1427,9 +1428,9 @@ def render(db):
     bl = [b for b in D["blacklist"] if active(b) and b["scope"] in ("origin", "both") and b["action"] == "block"]
     hosts_all = cdn_hosts(mounts)
     o = Out()
-    o.add(0, "# Generated by Corium (instance %s, code %s) - do not edit by hand: use Corium > Serving."
+    o.add(0, "# Generated by Theriac (instance %s, code %s) - do not edit by hand: use Theriac > Serving."
           % (re.sub(r"[\r\n]", " ", core.HOME), re.sub(r"[\r\n]", " ", core.ROOT)))
-    o.add(0, "# The previous revisions are kept in Corium's database and can be restored from the Config tab.")
+    o.add(0, "# The previous revisions are kept in Theriac's database and can be restored from the Config tab.")
     o.add(0, S["listen"] + " {")
     o.add(1, "log {")
     o.add(2, "output file %s {" % bq(S["log_file"]))
@@ -1463,9 +1464,12 @@ def render(db):
             o.add(2, "-Server")
         o.add(1, "}")
     o.add(1, "route {")
-    media("prologue", o)  # Corium Media: clients cannot inject internal X-Strata-* request headers
+    # Step 0: Transform, Media, the gate and the gallery/player templates trust X-Strata-* request headers that only
+    # this config may set, each handler setting its own after this line. One prefix wildcard rather than a list, so a
+    # header a service starts trusting later is covered without anyone remembering to add it here.
+    o.add(2, "request_header -%s*" % INTERNAL_HEADER_PREFIX)
 
-    # 1 blacklist (LAN / loopback are never blocked, so Corium's probes and your own network keep working)
+    # 1 blacklist (LAN / loopback are never blocked, so Theriac's probes and your own network keep working)
     safe = "not client_ip private_ranges"
     ips = [b["value"] for b in bl if b["kind"] in ("ip", "cidr")]
     if ips:
@@ -1602,7 +1606,7 @@ def render(db):
         o.add(2, "error @%s `Maintenance` %d" % (n, mt.get("code") or 503))
 
     # 2b services at a URL prefix: right after the blacklist and access rules, so short links, galleries, link
-    # modifiers and Corium Media (all meant for folder drives) never answer inside a service's prefix
+    # modifiers and Theriac Media (all meant for folder drives) never answer inside a service's prefix
     for m in sorted([m for m in mounts if m["kind"] == "proxy" and m["prefix"] != "/"], key=lambda m: -len(m["prefix"])):
         n = o.name("m%d" % m["id"])
         o.add(2, "# service %s" % re.sub(r"[\r\n]", " ", m["name"]))
@@ -1634,7 +1638,7 @@ def render(db):
     render_galleries(o, rules, mounts)
     render_players(o, rules, mounts)
 
-    media("file_policy", o, mounts, allows)  # Corium Media: dangerous -> 404, unknown type -> 403, SVG CSP
+    media("file_policy", o, mounts, allows)  # Theriac Media: dangerous -> 404, unknown type -> 403, SVG CSP
 
     # 4 link modifiers
     fmounts = [m for m in mounts if m["kind"] == "files"]
@@ -1648,7 +1652,7 @@ def render(db):
         if not m["transforms"]:
             continue
         up = transform_headers(m)
-        if not media("media_routes", o, m, up, db):  # Corium Media takes ?_v= ?w= ... (not ?ver=) when it is on
+        if not media("media_routes", o, m, up, db):  # Theriac Media takes ?_v= ?w= ... (not ?ver=) when it is on
             n = o.name("tf%d" % m["id"])
             auto_img = bool(((CFG.get("media") or {}).get("image") or {}).get("auto_compress", True))
             tf_expr = (
@@ -1663,7 +1667,7 @@ def render(db):
         n = o.name("ver%d" % m["id"])
         o.matcher(2, n, [host_cond(m["hosts"])] + pc + ["expression `{query.ver} != \"\"`"])
         render_transform_proxy(o, n, up)
-    media("gate", o, fmounts)  # Corium Media: scan gate (forward_auth) + large-file lane
+    media("gate", o, fmounts)  # Theriac Media: scan gate (forward_auth) + large-file lane
     render_previews(o, fmounts, rules)
     render_lyrics(o, fmounts, rules)
     render_audio(o, fmounts)
@@ -2111,7 +2115,7 @@ def apply(db, user="", reason="", force=False):
                        [now(), user, reason, text, sha, str(e)])
             raise
         write_transform_config(core.mounts(refresh=True), db)
-        media("config", core.mounts(), db)  # Corium Media: media/media.json (no-op while media is off)
+        media("config", core.mounts(), db)  # Theriac Media: media/media.json (no-op while media is off)
         tmp = GEN_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(text)
@@ -2175,7 +2179,7 @@ def gate_users(mid, g, old):
         if u["totp"]:
             totp = prev[1] if prev and prev[1] else auth.totp_secret()
             if not (prev and prev[1]):
-                uri = auth.totp_uri(totp, u["user"], issuer="Corium gate")
+                uri = auth.totp_uri(totp, u["user"], issuer="Theriac gate")
                 enrol.append({"user": u["user"], "secret": totp, "uri": uri, "qr": auth.qr_svg(uri)})
         rows.append((mid, u["user"], h, totp))
     if g["mode"] == "login" and not rows:
@@ -2189,7 +2193,7 @@ def save_mount(user, d):
         import accounts
         if not accounts.has(user, "code.write"):
             # Choosing an arbitrary filesystem root would bypass the owner's code/secrets permissions:
-            # an administrator could mount Corium itself, then edit it through the ordinary Files API.
+            # an administrator could mount Theriac itself, then edit it through the ordinary Files API.
             roots = list(CFG.get("storage_paths") or []) + [m["path"] for m in core.file_mounts(enabled_only=False)]
             target = os.path.normcase(os.path.realpath(c["path"]))
             approved = False
@@ -3165,66 +3169,6 @@ class Scheduler(threading.Thread):
 
 # ---------------------------------------------------------------- one-time migration of the hand-written site
 
-def migrate_caddyfile(user="strata"):
-    """Replace the hand-written CDN site block (instance.cdn_listen, e.g. :8080) of the Caddyfile with an import of
-    the generated file. Backup first; validate the complete result; restore the backup if the reload fails."""
-    path = CFG["caddyfile"]
-    listen = CFG["instance"].get("cdn_listen") or ":8080"
-    with open(path, encoding="utf-8-sig") as f:
-        text = f.read()
-    if IMPORT_LINE in text:
-        return {"migrated": False, "note": "already imports the generated file"}
-    lines = text.splitlines(keepends=True)
-    start = next((i for i, l in enumerate(lines) if re.match(r"^%s\s*\{" % re.escape(listen), l)), None)
-    if start is None:
-        raise ServeError("no %s site block found in the Caddyfile" % listen)
-    depth, end = 0, None
-    for j in range(start, len(lines)):
-        depth += lines[j].count("{") - lines[j].count("}")
-        if depth == 0:
-            end = j
-            break
-    if end is None:
-        raise ServeError("could not find the end of the %s block" % listen)
-    new = ("".join(lines[:start]) + "# %s CDN site - rendered by Corium from its database (Corium > Serving).\n"
-           "# The hand-written original is in the backups folder next to the Caddyfile.\n" % listen
-           + IMPORT_LINE + "\n" + "".join(lines[end + 1:]))
-    bdir = os.path.join(os.path.dirname(path), "backups")
-    os.makedirs(bdir, exist_ok=True)
-    backup = os.path.join(bdir, "Caddyfile.%s.pre-strata.bak" % time.strftime("%Y%m%d-%H%M%S"))
-    with open(backup, "w", encoding="utf-8") as f:
-        f.write(text)
-    db = connect()
-    try:
-        gen = render(db)
-        os.makedirs(GEN_DIR, exist_ok=True)
-        with open(GEN_FILE, "w", encoding="utf-8") as f:
-            f.write(gen)
-        tmp_main = os.path.join(GEN_DIR, "Caddyfile.migrate")
-        with open(tmp_main, "w", encoding="utf-8") as f:
-            f.write(new)
-        code, msg = caddy("validate", "--config", tmp_main, "--adapter", "caddyfile")
-        if code != 0:
-            raise ServeError("migration aborted, Caddy rejected the result: " + msg[:500])
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(new)
-        code, msg = caddy("reload", "--config", path, "--adapter", "caddyfile")
-        if code != 0:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            caddy("reload", "--config", path, "--adapter", "caddyfile")
-            raise ServeError("reload failed, original Caddyfile restored: " + msg[:400])
-        write_transform_config(core.mounts(refresh=True))
-        media("config", core.mounts(), db)
-        with db:
-            sha = hashlib.sha256(gen.encode()).hexdigest()[:16]
-            db.execute("INSERT INTO confhist(ts,user,reason,content,sha,ok,error) VALUES(?,?,?,?,?,1,'')",
-                       [now(), user, "migrated hand-written %s site" % listen, gen, sha])
-            set_meta(db, "serving", {"ts": now(), "sha": sha, "user": user, "reason": "migration"})
-    finally:
-        db.close()
-    return {"migrated": True, "backup": backup}
-
 
 # ---------------------------------------------------------------- URL tester
 
@@ -3328,7 +3272,7 @@ def test_url(url, ip="", ua="", country="", referer=""):
         if g["mode"] == "login":
             return {"result": "302 → %s%s/login unless signed in, then proxied to %s" % (
                 "" if m_hit["prefix"] == "/" else m_hit["prefix"], gate.PATH, m_hit["path"]),
-                "steps": steps + ["→ Corium gate: login required (session cookie for this service and hostname, %d h)"
+                "steps": steps + ["→ Theriac gate: login required (session cookie for this service and hostname, %d h)"
                                   % g["hours"], "→ response is sent with Cache-Control: private, no-store"]}
         return {"result": "proxied to %s (public)" % m_hit["path"], "steps": steps}
     lp = D["site"]["link_prefix"]
@@ -3362,15 +3306,15 @@ def test_url(url, ip="", ua="", country="", referer=""):
                           "link previews and ?raw=1)",
                 "steps": steps + ["→ the bare URL is never cached by Cloudflare; ?raw=1 keeps the drive's edge cache"]}
     if query.get("ver"):
-        steps.append("?ver=%s → served from the version store by Corium Transform" % query["ver"][0])
+        steps.append("?ver=%s → served from the version store by Theriac Transform" % query["ver"][0])
     elif re.search(IMAGE_RX, path) and any(k in query for k in ("w", "h", "fm", "f", "q", "fit")):
-        steps.append("image modifiers → resized/converted by Corium Transform")
+        steps.append("image modifiers → resized/converted by Theriac Transform")
     elif re.search(r"(?i)\.(%s)$" % AUDIO_EXT, path) and (
             query.get("f") or query.get("stream")
             or (m_hit.get("transforms") and query.get("raw") != ["1"] and query.get("dl") != ["1"]
                 and not re.search(r"(^|&)nocompress(=[^&]*)?(&|$)", u.query)
                 and media_transcode.resolve_audio_profile(CFG["media"]["transcoding"], os.path.splitext(path)[1]))):
-        steps.append("audio modifiers → served by Corium Transform")
+        steps.append("audio modifiers → served by Theriac Transform")
     if query.get("dl") == ["1"]:
         steps.append("?dl=1 → Content-Disposition: attachment")
     exists = os.path.isfile(full) if m_hit["kind"] == "files" else os.path.isfile(os.path.join(m_hit["path"], "index.html"))

@@ -2,21 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Corium page builder</title>
+<title>Theriac page builder</title>
 <link rel="stylesheet" href="/design-editor.css">
 <script defer src="/design-editor.js"></script>
 </head>
 <body>
 <header class="editor-header">
-  <div class="header-title"><a class="back" href="/" aria-label="Back to dashboard">←</a><div><span class="eyebrow">CORIUM / APPEARANCE</span><h1 id="title">Page builder</h1></div></div>
+  <div class="header-title"><a class="back" href="/" aria-label="Back to dashboard">←</a><div><span class="eyebrow">THERIAC / APPEARANCE</span><h1 id="title">Page builder</h1></div></div>
   <label class="page-kind" hidden>Page <select id="kind"><option value="error">Error page</option></select></label>
   <div id="top-actions" class="actions" hidden><span class="save-hint" id="save-hint">Save a draft to keep your work</span><button id="preview" class="btn btn-secondary">Refresh preview</button><button id="save" class="btn btn-secondary">Save draft</button><button id="publish" class="btn btn-primary">Publish design</button><button id="save-file" class="btn btn-primary" hidden>Save new page</button><button id="download" class="btn btn-secondary" hidden>Download HTML</button></div>
 </header>
 <main>
   <div id="notice" role="status" aria-live="polite"></div>
-  <section id="setup" class="setup" hidden><span class="eyebrow">OPTIONAL TOOL</span><h2>Install the page builder</h2><p>Design error pages visually with GrapesJS. Save a new page, then select it in your error-page settings.</p><p>Corium downloads version 0.23.9 from registry.npmjs.org into this instance and checks the package against pinned hashes. No services restart. The editor runs locally and telemetry is disabled.</p><button id="install" class="btn btn-primary">Install GrapesJS</button><p class="fine">BSD 3-clause · You can uninstall the editor at any time.</p></section>
+  <section id="setup" class="setup" hidden><span class="eyebrow">OPTIONAL TOOL</span><h2>Install the page builder</h2><p>Design error pages visually with GrapesJS. Save a new page, then select it in your error-page settings.</p><p>Theriac downloads version 0.23.9 from registry.npmjs.org into this instance and checks the package against pinned hashes. No services restart. The editor runs locally and telemetry is disabled.</p><button id="install" class="btn btn-primary">Install GrapesJS</button><p class="fine">BSD 3-clause · You can uninstall the editor at any time.</p></section>
   <section id="workspace" hidden>
-    <div id="error-options" class="file-options" hidden><label>Error-page drive<select id="error-drive"></select></label><label>New file path<input id="error-path" value="/errors/corium-custom.html" maxlength="300"></label></div>
+    <div id="error-options" class="file-options" hidden><label>Error-page drive<select id="error-drive"></select></label><label>New file path<input id="error-path" value="/errors/theriac-custom.html" maxlength="300"></label></div>
     <p id="explanation" class="sr-only"></p>
     <div class="studio-grid">
       <aside class="studio-tools" aria-label="Design controls">
@@ -24,14 +24,14 @@
           <label id="position-label" class="field">Position<select id="position"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
           <label class="check"><input id="form-custom" type="checkbox"> Customize form colors</label>
           <div id="form-colors" class="colors" hidden><label>Background<input id="form-bg" type="color" value="#f3f2f2"></label><label>Text<input id="form-text" type="color" value="#201e1d"></label><label>Accent<input id="form-accent" type="color" value="#ec3013"></label><label>Border<input id="form-border" type="color" value="#201e1d"></label><label class="radius">Corner radius<input id="form-radius" type="number" min="0" max="32" value="0"> <span>px</span></label></div><p id="contrast-warning" class="help" role="status"></p>
-          <p class="help">The form is provided by Corium. Your design cannot change where credentials are sent.</p>
+          <p class="help">The form is provided by Theriac. Your design cannot change where credentials are sent.</p>
         </section>
         <section class="tool-section"><span class="eyebrow">ELEMENTS</span><h2>Add to canvas</h2><p class="help">Choose a block, then select it on the canvas. Double-click text to edit.</p><div id="blocks" hidden></div><div class="block-grid"><button id="add-section" class="block"><span>▤</span>Section</button><button id="add-heading" class="block"><span>T</span>Heading</button><button id="add-text" class="block"><span>≡</span>Text</button><button id="add-link" class="block"><span>↗</span>Link</button><label class="block"><span>▧</span>Image<input id="add-image" type="file" accept="image/png,image/jpeg,image/webp" hidden></label></div></section>
         <section class="tool-section"><span class="eyebrow">CUSTOM MARKUP</span><h2>Add HTML</h2><p class="help">Add a fragment with inline styles. Scripts, forms, external images and unsupported attributes are rejected.</p><textarea id="custom-html" rows="6" spellcheck="false" placeholder="&lt;section&gt;&lt;h1&gt;Welcome&lt;/h1&gt;&lt;/section&gt;"></textarea><button id="add-html" class="btn btn-secondary">Add HTML to canvas</button></section>
         <section class="tool-section"><div class="section-head"><div><span class="eyebrow">SELECTED ELEMENT</span><h2>Style</h2></div></div><div class="tool-actions"><button id="undo" class="text-btn">Undo</button><button id="redo" class="text-btn">Redo</button><button id="delete" class="text-btn danger">Delete</button></div><p id="select-hint" class="help">Select an element on the canvas to edit its style.</p><div id="styles" hidden></div></section>
         <details class="tool-section advanced"><summary>Versions &amp; editor</summary><label class="field">Earlier drafts<select id="revision"><option value="">Choose a revision</option></select></label><button id="load-revision" class="btn btn-secondary">Load revision</button><button id="reset" class="btn btn-secondary">Restore built-in login</button><button id="uninstall" class="text-btn danger">Uninstall editor</button></details>
       </aside>
-      <section class="canvas-panel"><div class="panel-bar"><div><strong>Canvas</strong><span id="canvas-hint">Page elements</span></div><span class="panel-tag">EDIT</span></div><div id="canvas-shell"><div id="editor"></div><div id="canvas-login-overlay" aria-hidden="true" hidden><div class="canvas-form"><div class="canvas-form-head"><div><small id="canvas-brand">CORIUM</small><b>Sign in</b></div><span class="canvas-bars"><i></i><i></i><i></i></span></div><div class="canvas-fields"><small>USERNAME</small><div class="canvas-input"></div><small>PASSWORD</small><div class="canvas-input"></div><div class="canvas-button">Sign in <span>→</span></div></div></div></div></div><div class="canvas-note">Select an element on the canvas to edit it.</div></section>
+      <section class="canvas-panel"><div class="panel-bar"><div><strong>Canvas</strong><span id="canvas-hint">Page elements</span></div><span class="panel-tag">EDIT</span></div><div id="canvas-shell"><div id="editor"></div><div id="canvas-login-overlay" aria-hidden="true" hidden><div class="canvas-form"><div class="canvas-form-head"><div><small id="canvas-brand">THERIAC</small><b>Sign in</b></div><span class="canvas-bars"><i></i><i></i><i></i></span></div><div class="canvas-fields"><small>USERNAME</small><div class="canvas-input"></div><small>PASSWORD</small><div class="canvas-input"></div><div class="canvas-button">Sign in <span>→</span></div></div></div></div></div><div class="canvas-note">Select an element on the canvas to edit it.</div></section>
       <section class="preview-panel"><div class="panel-bar"><div><strong>Live preview</strong><span>Updates as you edit</span></div><span class="panel-tag">PREVIEW</span></div><div class="preview-stage"><iframe id="preview-frame" title="Live page preview" sandbox></iframe></div><p id="preview-status" class="preview-status" role="status">Preparing preview…</p><p class="preview-note">This preview uses the login page with disabled fields. Save a draft, then publish when you’re ready.</p></section>
     </div>
   </section>

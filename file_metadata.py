@@ -209,7 +209,7 @@ def render_stamp(conf, host="", rel="", brand=""):
     if not c.get("replace_enabled", True):
         return {}
     host_s = str(host or "").strip()
-    brand_s = str(brand or "").strip() or "Corium"
+    brand_s = str(brand or "").strip() or "Theriac"
     parts = [p for p in str(rel or "").replace("\\", "/").split("/") if p]
     norm_rel = "/" + "/".join(parts)
     filename = parts[-1] if parts else (host_s or "file")

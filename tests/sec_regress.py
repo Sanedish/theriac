@@ -16,7 +16,9 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-BASE = "http://127.0.0.1:8190"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from testenv import BASE, HOSTPORT, PORT  # noqa: E402
+
 DB = sys.argv[1]
 COOKIE = "dev_strata_session"
 assert "scratchpad" in DB.replace("\\", "/"), "dev databases only"
@@ -33,7 +35,7 @@ def session(user):
 
 
 def call(method, path, tok=None, body=None, headers=None, form=False):
-    h = {"X-Strata": "1", "Host": "127.0.0.1:8190"}
+    h = {"X-Strata": "1", "Host": HOSTPORT}
     if tok:
         h["Cookie"] = "%s=%s" % (COOKIE, tok)
     data = None
@@ -65,9 +67,9 @@ def call(method, path, tok=None, body=None, headers=None, form=False):
 def raw(method, path, tok, body=b"", hold=0):
     """Every byte the server sends back (urllib hides a second response written after the first). With hold, the
     last `hold` bytes of the body follow a second later, and whatever the server sent before them is marked <early>."""
-    s = socket.create_connection(("127.0.0.1", 8190), timeout=20)
-    s.sendall(("%s %s HTTP/1.1\r\nHost: 127.0.0.1:8190\r\nX-Strata: 1\r\nCookie: %s=%s\r\nContent-Type: application/json\r\n"
-               "Content-Length: %d\r\nConnection: close\r\n\r\n" % (method, path, COOKIE, tok, len(body))).encode()
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=20)
+    s.sendall(("%s %s HTTP/1.1\r\nHost: %s\r\nX-Strata: 1\r\nCookie: %s=%s\r\nContent-Type: application/json\r\n"
+               "Content-Length: %d\r\nConnection: close\r\n\r\n" % (method, path, HOSTPORT, COOKIE, tok, len(body))).encode()
               + body[:len(body) - hold])
     out = b""
     try:
@@ -109,7 +111,7 @@ adm, emp = "adm" + suffix, "emp" + suffix
 st, r, _ = call("POST", "/api/accounts/invite", root, {"user": adm, "email": adm + "@example.test", "preset": "admin"})
 check("root can invite an admin", st == 200 and r.get("token"), r)
 adm_token = r.get("token")
-check("activation link is not the public CDN", st == 200 and r["link"].startswith("http://127.0.0.1:8190/enroll"), r.get("link"))
+check("activation link is not the public CDN", st == 200 and r["link"].startswith(BASE + "/enroll"), r.get("link"))
 st, r, _ = call("POST", "/api/accounts/invite", root, {"user": emp, "email": emp + "@example.test", "preset": "uploader"})
 emp_token = r.get("token")
 check("root can invite an employee", st == 200 and emp_token, r)
@@ -180,7 +182,7 @@ st, r, _ = call("GET", "/api/system", e)
 check("employee without system.read is refused", st == 403, (st, r))
 st, r, _ = call("POST", "/api/compress/run", e, {})
 check("unmapped admin routes refuse employees", st == 403, (st, r))
-st, r, _ = call("POST", "/api/upload/url", e, {"mount": 1, "dest": "/users/" + emp, "url": "http://127.0.0.1:8190/login"})
+st, r, _ = call("POST", "/api/upload/url", e, {"mount": 1, "dest": "/users/" + emp, "url": BASE + "/login"})
 check("remote upload refuses loopback (SSRF)", st == 400 and "non-public" in str(r), (st, r))
 st, r, _ = call("POST", "/api/upload/url", e, {"mount": 1, "dest": "/users/" + emp, "url": "http://192.168.1.50/"})
 check("remote upload refuses LAN (SSRF)", st == 400 and "non-public" in str(r), (st, r))
@@ -263,6 +265,12 @@ st2, r2, _ = call("GET", "/api/alerts", a)
 check("webhook URLs stay on the server", st == 200 and r["config"]["webhooks"] == [{"host": "ntfy.example.test", "kind": "ntfy"}]
       and "SECRET" not in json.dumps(r) + json.dumps(r2), (st, r))
 call("POST", "/api/alerts/config", root, {"webhooks": ""})
+# SMTP without TLS carries sign-in codes and reset links in clear text: only to a relay on this computer
+_, before, _ = call("GET", "/api/alerts", root)
+st, r, _ = call("POST", "/api/alerts/config", root, {"smtp": {"host": "10.0.0.5", "security": "none"}})
+check("SMTP without TLS to another machine is refused", st == 400 and "this computer" in str(r), (st, r))
+if st == 200:
+    call("POST", "/api/alerts/config", root, {"smtp": before["config"]["smtp"]})
 
 # backup and restore: owner only, no secrets in the zip, a round trip works, junk is refused
 st, r, _ = call("GET", "/api/backup", a)

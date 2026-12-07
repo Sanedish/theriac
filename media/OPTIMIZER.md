@@ -1,4 +1,4 @@
-# Strata image optimizer
+# Theriac image optimizer
 
 Adaptive, bandwidth-first image delivery for the `:8080` CDN, built on Strata Media (DESIGN.md). Deployed
 2026-10-03 in the **images-only profile**: `media.enabled` on, scan gate / file policy / large-file lane / video

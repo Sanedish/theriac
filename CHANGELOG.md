@@ -1,13 +1,16 @@
 # Changelog
 
-Notable changes to Corium, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+Notable changes to Theriac, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, a minor version (0.6.0)
 is a feature release and may contain breaking changes, which are listed with migration steps; a patch version (0.5.1)
 contains fixes. Releases also carry a name from Greek mythology; tags and the dashboard's update check use the number.
 
-Published releases, with their downloads, are on [GitHub Releases](https://github.com/Sanedish/corium/releases).
+Published releases, with their downloads, are on [GitHub Releases](https://github.com/Sanedish/theriac/releases).
 
-## [0.6.0] · Kairos - 2026-12-03
+## 0.6.0 · Kairos (Theriac build, 2026-12-07)
+
+Corium is now **Theriac**. The built-in dashboard, setup, public pages, and e-mails use the new name. See
+[upgrade compatibility](docs/RENAMING.md) for existing installations, custom branding, and script identifiers.
 
 Kairos brings demand-driven video and audio delivery, per-request transcoding, metadata scrubbing and GPU-assisted
 media processing; origin time-to-first-byte and request search in the dashboard; themes and a privacy mode; durable
@@ -29,7 +32,7 @@ backup restore.
   `gateway-timeout/`, `maintenance/`, `_shared/`) are gone from the code folder. *Migration:* pages already copied to
   an error-page drive keep working; review the paths under **Site › Serving › Site › Error pages** and point statuses
   without a page of your own at one of the bundled files.
-- **New and raised package requirements:** `pypdf>=5.0` is new, and the minimums are now `Pillow>=13.0.0` and
+- **New and raised package requirements:** `pypdf>=7.1.1` is new, and the minimums are now `Pillow>=13.0.0` and
   `brotli>=1.2.1` (security fixes). *Migration:* run `python setup.py` after updating the code; it installs or updates
   the packages in `vendor/`.
 
@@ -110,7 +113,7 @@ backup restore.
 - The default logo and favicon have a transparent background; `favicon.svg` follows the browser's light or dark theme,
   and a favicon set under **Settings › Branding** still replaces it.
 - Dashboard assets are served as content-versioned bundles with ETags, and CodeMirror loads only when an editor opens.
-- Repository links and the update check point to `Sanedish/corium`.
+- Repository links and the update check point to `Sanedish/theriac`.
 
 ### Fixed
 
@@ -159,7 +162,7 @@ backup restore.
 Security and fix release. Gallery listings leave out entries hidden or forbidden by the drive's rules, and folder
 link previews draw only pictures the upload scan has released and reach crawlers before the gallery route. Adds
 opt-in usage statistics and an installer step for the public statistics page.
-[Release notes](https://github.com/Sanedish/corium/releases/tag/v0.5.1).
+[Release notes](https://github.com/Sanedish/theriac/releases/tag/v0.5.1).
 
 ## [0.5.0] - 2026-11-06
 
@@ -167,7 +170,7 @@ Strata is renamed **Corium**; names on disk stay for in-place upgrades ([docs/RE
 pages are served as static files with their reason in `Server-Timing`, plus fixes for placeholders, tunnel routes,
 second-factor limits and file permissions. Redesigned media settings, motion, e-mail templates, and GPU video encoding
 on NVENC, Quick Sync, AMF and VAAPI with failover between GPUs.
-[Release notes](https://github.com/Sanedish/corium/releases/tag/v0.5.0).
+[Release notes](https://github.com/Sanedish/theriac/releases/tag/v0.5.0).
 
 ## Nightly notes, 2026-10-25
 
@@ -295,8 +298,7 @@ After updating: restart Strata (and its Transform/Media helpers), refresh dashbo
 
 - **Bot defense**: Added optional Anubis bot challenging; This system will likely be replaced by an in-house system in the future.
 
-[0.6.0]: https://github.com/Sanedish/corium/compare/v0.5.1...v0.6.0
-[0.5.1]: https://github.com/Sanedish/corium/releases/tag/v0.5.1
-[0.5.0]: https://github.com/Sanedish/corium/releases/tag/v0.5.0
-[0.4.1]: https://github.com/Sanedish/corium/releases/tag/v0.4.1
-[0.4.0]: https://github.com/Sanedish/corium/releases/tag/v0.4.0
+[0.5.1]: https://github.com/Sanedish/theriac/releases/tag/v0.5.1
+[0.5.0]: https://github.com/Sanedish/theriac/releases/tag/v0.5.0
+[0.4.1]: https://github.com/Sanedish/theriac/releases/tag/v0.4.1
+[0.4.0]: https://github.com/Sanedish/theriac/releases/tag/v0.4.0

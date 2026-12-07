@@ -1,4 +1,4 @@
-"""Corium audio cards - what a shared link to an audio file looks like in Discord, Slack, Telegram, X, iMessage...
+"""Theriac audio cards - what a shared link to an audio file looks like in Discord, Slack, Telegram, X, iMessage...
 
 Used by transform.py, reached only through the generated audio-player rules (rules.render_players):
 
@@ -1115,11 +1115,6 @@ def cover(path, st, cache_dir, size=1200):
         f.write(data)
     os.replace(tmp, cp)
     return data, k
-
-
-def info_for(path, st, cache_dir):
-    """Metadata for the link preview; draws the card first if needed (it also fixes the embed colour)."""
-    return card(path, st, cache_dir)[1]
 
 
 def card_type(card_url):

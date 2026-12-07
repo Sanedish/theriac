@@ -1,7 +1,7 @@
 """Optional visual editor and restricted, versioned page designs.
 
 The editor's output is a data tree, never executable HTML. Login decoration is rendered in a sandbox;
-Corium owns the credential form. Installation is pinned to a reviewed npm tarball and per-file hashes.
+Theriac owns the credential form. Installation is pinned to a reviewed npm tarball and per-file hashes.
 """
 import base64
 import hashlib
@@ -84,7 +84,7 @@ def install():
 def _install():
     if installed():
         return
-    req = urllib.request.Request(URL, headers={'User-Agent': 'Corium-design-editor-installer'})
+    req = urllib.request.Request(URL, headers={'User-Agent': 'Theriac-design-editor-installer'})
     with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as response:
         archive = response.read(5 * 1024 * 1024 + 1)
     if len(archive) > 5 * 1024 * 1024 or base64.b64encode(hashlib.sha512(archive).digest()).decode() != TARBALL_SHA512:
@@ -428,7 +428,7 @@ def preview_login(project):
     page = page.replace('<input ', '<input disabled ').replace('<button ', '<button disabled ').replace(' autofocus', '')
     page = page.replace('action="/login"', 'action=""')
     inst = core.CFG.get('instance') or {}
-    brand = html.escape(inst.get('brand') or 'Corium')
+    brand = html.escape(inst.get('brand') or 'Theriac')
     accent = html.escape(inst.get('accent') or '', quote=True)
     line = inst.get('login_text') or ''
     replacements = {'{{BRAND}}': brand, '{{ACCENT}}': accent, '<!--ERROR-->': '', '<!--LOGIN_APPEARANCE-->': '',
@@ -454,8 +454,8 @@ def reset_login_local():
 
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Recover the built-in Corium login design')
-    parser.add_argument('--home', help='instance directory (the same --home used by Corium)')
+    parser = argparse.ArgumentParser(description='Recover the built-in Theriac login design')
+    parser.add_argument('--home', help='instance directory (the same --home used by Theriac)')
     parser.add_argument('--reset-login', action='store_true', required=True, help='restore the built-in login background and form style')
     args = parser.parse_args()
     try:

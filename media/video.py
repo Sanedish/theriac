@@ -1,4 +1,4 @@
-"""Corium Media video - ffprobe / ffmpeg variants: WebM (AV1 via SVT-AV1, VP9 fallback, Opus audio) or, with
+"""Theriac Media video - ffprobe / ffmpeg variants: WebM (AV1 via SVT-AV1, VP9 fallback, Opus audio) or, with
 video.format = "mp4", MP4 (H.264 via libx264 or a GPU - NVENC, Quick Sync, AMF, VAAPI, see gpu.py - AAC audio)
 for broad playback support.
 
@@ -35,8 +35,9 @@ import gpu
 VIDEO_DEFAULTS = {"enabled": True, "format": "webm", "codec": "av1", "encoder": "cpu",
                   "crf_av1": 30, "preset_av1": 8, "crf_vp9": 32,
                   "crf_h264": 23, "preset_h264": "medium", "nvenc_cq": 25, "nvenc_preset": "p5", "gpu": "auto",
-                  "gpu_jobs": 1, "gpu_decode": True, "audio_kbps": 128, "threads": 2, "cpu_pct": 50,
-                  "max_seconds": 10800, "max_bytes": 8 << 30, "min_saving": 0.10, "timeout_factor": 15}
+                  "gpu_jobs": 1, "gpu_decode": True, "audio_kbps": 128, "audio_fix": False, "favor_compressed": True,
+                  "threads": 2, "cpu_pct": 50, "max_seconds": 10800, "max_bytes": 8 << 30, "min_saving": 0.10,
+                  "timeout_factor": 15}
 SW_ENCODER = {"av1": "libsvtav1", "vp9": "libvpx-vp9"}
 FORMATS = ("webm", "mp4")
 CONTENT_TYPE = "video/webm"
@@ -55,6 +56,14 @@ ENCODER_NAME = dict(gpu.ENCODER)
 # Demuxers ffmpeg may use on an input (av_match_list: "mov" matches "mov,mp4,m4a,3gp,3g2,mj2" etc.).
 DEMUXERS = "mov,matroska,avi,asf,flv"
 OPUS_LAYOUTS = "mono|stereo|3.0|quad|5.0|5.1|6.1|7.1"   # what libopus' Vorbis mapping (family 1) accepts
+# video.audio_fix: audio every current browser decodes. Anything else (ALAC, PCM, AC-3, DTS, TrueHD, WMA ...) plays
+# as a silent video, so such a source always gets a variant: its normal encode, or the video copied as it is with
+# only the audio converted (COPY_VIDEO: what each output container can carry and browsers decode).
+BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
+COPY_VIDEO = {"mp4": {"h264", "hevc", "av1"}, "webm": {"av1", "vp9", "vp8"}}
+COPY_PIX_FMTS = {"h264": {"yuv420p", "yuvj420p"}}   # High 10 / 4:2:2 / 4:4:4 H.264 does not play in browsers
+COPY_PIX_DEFAULT = {"yuv420p", "yuvj420p", "yuv420p10le"}
+AUDIO_CHECKED = ";audio"   # suffix of a video decision row's reason: made with video.audio_fix on
 PROBE_TIMEOUT = 60
 ENCODERS_TTL = 600
 _enc_lock = threading.Lock()
@@ -83,9 +92,11 @@ def spec(fmt, conf):
     """Variant identity includes every encode policy so changed settings never reuse stale output."""
     vc = video_conf(conf)
     # which GPU runs a job, how many share it and whether it decodes too (video.gpu, gpu_jobs, gpu_decode) is not
-    # policy: the same settings on another card are the same variant
+    # policy: the same settings on another card are the same variant. Neither is audio_fix: it only adds variants
+    # for sources that had none, and needs_audio_recheck revisits those decisions when it is turned on.
     relevant = {k: v for k, v in vc.items() if k not in ("enabled", "cpu_pct", "threads", "max_seconds", "max_bytes",
-                                                          "timeout_factor", "mem_mb", "gpu", "gpu_jobs", "gpu_decode")}
+                                                          "timeout_factor", "mem_mb", "gpu", "gpu_jobs", "gpu_decode",
+                                                          "audio_fix", "favor_compressed")}
     baseline = {k: v for k, v in VIDEO_DEFAULTS.items() if k in relevant}
     config_hash = "" if relevant == baseline else ":" + hashlib.sha256(
         json.dumps(relevant, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
@@ -417,8 +428,44 @@ def needs_playback_profile(info):
     return bps > PLAYBACK_SOURCE_BPS
 
 
-def skip_reason(info, conf, fmt=None):
-    """Why no variant is made (None = transcode): disabled, webm, no_video, already_av1|vp9|hevc, too_long, too_big."""
+def audio_fix_needed(info, conf):
+    """video.audio_fix is on and a browser could not play one of the source's audio tracks."""
+    return bool(video_conf(conf)["audio_fix"]) and any(
+        a.get("codec") not in BROWSER_AUDIO for a in info.get("audio") or ())
+
+
+def copyable(info, fmt):
+    """The source's video stream can be copied into `fmt` as it is and still play in browsers (audio-only fix)."""
+    v = info.get("video") or {}
+    codec = v.get("codec")
+    if codec not in COPY_VIDEO.get(fmt, ()) or needs_playback_profile(info):
+        return False
+    return (v.get("pix_fmt") or "") in COPY_PIX_FMTS.get(codec, COPY_PIX_DEFAULT)
+
+
+def decision_reason(reason, conf):
+    """Reason stored with a video "original stays" decision; AUDIO_CHECKED marks one made with audio_fix on."""
+    reason = (reason or "not_beneficial").split(AUDIO_CHECKED)[0]
+    return reason + (AUDIO_CHECKED if video_conf(conf)["audio_fix"] else "")
+
+
+def needs_audio_recheck(row, conf):
+    """An "original stays" decision from before video.audio_fix was turned on: its audio was never checked."""
+    return (bool(row) and not row.get("beneficial") and bool(video_conf(conf)["audio_fix"])
+            and AUDIO_CHECKED not in (row.get("reason") or ""))
+
+
+def favor_compressed(conf):
+    """video.favor_compressed ("Always favor compressed", default on): a query-less video URL is forwarded to its
+    compressed version, ?transco=<format> (media_rules @nvid, media.py negotiate). Any other query - ?nocompress,
+    ?raw=1, ?dl=1, ?_v=orig, ?ver= ... - opts out, and so does turning it off: then the original is served as is."""
+    vc = video_conf(conf)
+    return bool(vc["enabled"] and vc["favor_compressed"])
+
+
+def skip_reason(info, conf, fmt=None, fix=False):
+    """Why no variant is made (None = transcode): disabled, webm, no_video, already_av1|vp9|hevc, too_long, too_big.
+    fix (audio_fix_needed) never skips an efficient source: its audio still has to be converted."""
     vc = video_conf(conf)
     fmt = fmt if fmt in FORMATS else vc["format"]
     if not vc["enabled"]:
@@ -428,7 +475,7 @@ def skip_reason(info, conf, fmt=None):
     v = info.get("video")
     if not v:
         return "no_video"
-    if v.get("codec") in SKIP_CODECS[fmt] and not needs_playback_profile(info):
+    if v.get("codec") in SKIP_CODECS[fmt] and not needs_playback_profile(info) and not fix:
         return "already_" + v["codec"]
     if (info.get("duration") or 0) > vc["max_seconds"]:
         return "too_long"
@@ -437,11 +484,59 @@ def skip_reason(info, conf, fmt=None):
     return None
 
 
-def plan(info, conf, avail=None, fmt=None, meta_policy=None, stamp=None):
-    """Transcode plan (dict) or None when the source is skipped (see skip_reason). `avail` = available(conf, fmt)."""
+def _audio_args(audio, fmt, vc, convert):
+    """(ffmpeg audio args, mode): copied when every track is already in the format's codec (AAC / Opus) and nothing
+    forces a conversion, else converted at audio_kbps per stereo pair."""
+    acodec = "aac" if fmt == "mp4" else "opus"
+    if not audio:
+        return [], None
+    if not convert and all(a.get("codec") == acodec for a in audio):
+        return ["-c:a", "copy"], "copy"
+    ch = max(a.get("channels") or 2 for a in audio)
+    kbps = min(512, int(vc["audio_kbps"]) * max(1, math.ceil(ch / 2)))
+    if fmt == "mp4":
+        return ["-c:a", "aac", "-b:a", "%dk" % kbps], "aac"
+    aargs = ["-c:a", "libopus", "-b:a", "%dk" % kbps]
+    if ch > 2:  # e.g. 5.1(side) is not a layout libopus takes: remap to the nearest one it does
+        aargs += ["-mapping_family", "1", "-af", "aformat=channel_layouts=" + OPUS_LAYOUTS]
+    return aargs, "opus"
+
+
+def _meta_args(info, fmt, meta_policy, stamp):
+    if meta_policy is None and not stamp:
+        return None
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.append(root)
+    import file_metadata
+    return file_metadata.video_ffmpeg_metadata_args(
+        {"format": {"tags": info.get("tags") or {}}}, meta_policy, stamp, out_fmt=fmt
+    )
+
+
+def audio_plan(info, conf, fmt=None, meta_policy=None, stamp=None):
+    """video.audio_fix without a video encode: the video stream is copied as it is (copyable) and only the audio is
+    converted, so it runs at disk speed on the CPU and the picture stays bit-identical. Same shape as plan()."""
     vc = video_conf(conf)
     fmt = fmt if fmt in FORMATS else vc["format"]
-    if skip_reason(info, conf, fmt):
+    v = info["video"]
+    vargs = ["-c:v", "copy"] + (["-tag:v", "hvc1"] if fmt == "mp4" and v.get("codec") == "hevc" else [])
+    aargs, amode = _audio_args(info.get("audio") or [], fmt, vc, True)
+    duration = float(info.get("duration") or 0)
+    return {"format": fmt, "codec": "copy", "video_index": int(v.get("index") or 0), "video_args": vargs,
+            "audio_args": aargs, "audio": amode, "threads": max(1, int(vc["threads"])), "fps": v.get("fps") or 0,
+            "gop": 0, "duration": duration, "src_bytes": int(info.get("size") or 0),
+            "timeout": max(600, int(math.ceil(duration))), "cpu_pct": int(vc["cpu_pct"]), "mem_mb": 1024,
+            "device": None, "device_name": None, "input_args": [], "ffmpeg": None, "nv_env": False,
+            "hw_decode": None, "meta_args": _meta_args(info, fmt, meta_policy, stamp)}
+
+
+def plan(info, conf, avail=None, fmt=None, meta_policy=None, stamp=None, fix=False):
+    """Transcode plan (dict) or None when the source is skipped (see skip_reason). `avail` = available(conf, fmt).
+    fix (audio_fix_needed) also encodes a source skip_reason would leave alone, and always converts the audio."""
+    vc = video_conf(conf)
+    fmt = fmt if fmt in FORMATS else vc["format"]
+    if skip_reason(info, conf, fmt, fix=fix):
         return None
     if avail is None:
         avail = available(conf, fmt)
@@ -491,32 +586,10 @@ def plan(info, conf, avail=None, fmt=None, meta_policy=None, stamp=None):
     vf += gpu.filters(dev)
     if vf:
         vargs += ["-vf", ",".join(vf)]
-    audio = info.get("audio") or []
-    acodec = "aac" if fmt == "mp4" else "opus"
-    if not audio:
-        aargs, amode = [], None
-    elif not playback and all(a.get("codec") == acodec for a in audio):
-        aargs, amode = ["-c:a", "copy"], "copy"
-    elif fmt == "mp4":
-        ch = max(a.get("channels") or 2 for a in audio)
-        aargs, amode = ["-c:a", "aac", "-b:a", "%dk" % min(512, int(vc["audio_kbps"]) * max(1, math.ceil(ch / 2)))], "aac"
-    else:
-        ch = max(a.get("channels") or 2 for a in audio)
-        kbps = min(512, int(vc["audio_kbps"]) * max(1, math.ceil(ch / 2)))
-        aargs, amode = ["-c:a", "libopus", "-b:a", "%dk" % kbps], "opus"
-        if ch > 2:  # e.g. 5.1(side) is not a layout libopus takes: remap to the nearest one it does
-            aargs += ["-mapping_family", "1", "-af", "aformat=channel_layouts=" + OPUS_LAYOUTS]
+    aargs, amode = _audio_args(info.get("audio") or [], fmt, vc, playback)
     duration = float(info.get("duration") or 0)
     pixels = (v.get("width") or 0) * (v.get("height") or 0)
-    meta_args = None
-    if meta_policy is not None or stamp:
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        if root not in sys.path:
-            sys.path.append(root)
-        import file_metadata
-        meta_args = file_metadata.video_ffmpeg_metadata_args(
-            {"format": {"tags": info.get("tags") or {}}}, meta_policy, stamp, out_fmt=fmt
-        )
+    meta_args = _meta_args(info, fmt, meta_policy, stamp)
     return {"format": fmt, "codec": codec, "video_index": int(v.get("index") or 0), "video_args": vargs, "audio_args": aargs,
             "audio": amode, "threads": threads, "fps": fps, "gop": gop, "duration": duration,
             "src_bytes": int(info.get("size") or 0),

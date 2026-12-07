@@ -287,6 +287,25 @@ class WhichTest(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    @unittest.skipUnless(WIN, "Windows install folders")
+    def test_never_probes_folders_any_account_can_create(self):
+        """Audit ffmpeg-discovery-untrusted-paths: every built-in location lies under Program Files, this account's
+        profile or Defender's platform folder; C:\\ffmpeg*, C:\\ClamAV and ProgramData\\chocolatey are creatable
+        by any signed-in account, so a binary there could be planted and then run as this account."""
+        from unittest import mock
+        # every glob "finds" one match, so a pattern under an untrusted root shows up in the result
+        fake_glob = lambda pattern, recursive=False: [pattern.replace("**", "x").replace("*", "x")]
+        env = {"ProgramFiles": r"C:\Program Files", "ProgramFiles(x86)": r"C:\Program Files (x86)",
+               "ProgramData": r"C:\ProgramData"}
+        home = os.path.expanduser("~")
+        trusted = [r"C:\Program Files", r"C:\Program Files (x86)", sandbox._local_appdata(), home,
+                   r"C:\ProgramData\Microsoft\Windows Defender"]
+        trusted = [os.path.normcase(t).rstrip("\\") + "\\" for t in trusted]
+        with mock.patch.object(sandbox.glob, "glob", fake_glob), mock.patch.dict(os.environ, env):
+            for name in sandbox.TOOL_NAMES:
+                for p in sandbox._known_paths(name):
+                    self.assertTrue(any(os.path.normcase(p).startswith(t) for t in trusted), (name, p))
+
 
 class SafeJoinTest(unittest.TestCase):
     def setUp(self):

@@ -1,5 +1,5 @@
 'use strict';
-/* Corium office: colleagues, the noticeboard and notes on profiles (server side: office.py).
+/* Theriac office: colleagues, the noticeboard and notes on profiles (server side: office.py).
    The dashboard heartbeat provides presence and unread counts. Notes reach the DOM through esc(). */
 (() => {
   const O = Object.assign(D.office, { state: null, board: null, notes: {}, sel: '', q: '', drafts: {}, priv: false, edit: null,
@@ -186,11 +186,7 @@
 
   /* ---------------------------------------------------------------- actions */
 
-  async function busy(name, fn) {
-    if (O.busy) return;
-    O.busy = name; render(true);
-    try { await fn(); } catch (e) { note(e.message, { err: true }); } finally { O.busy = ''; render(true); }
-  }
+  const busy = (name, fn) => exclusive(O, name, fn);
   Object.assign(ACT, {
     officeOpen(user) {
       if (S.view !== 'office') go('office');

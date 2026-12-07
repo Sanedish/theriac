@@ -1,20 +1,20 @@
-# Corium Pulse
+# Theriac Pulse
 
-Corium Pulse is Corium's opt-in usage reporting. With the owner's consent, an instance sends one aggregate report a
-day to a collector run by the Corium developer: which versions and platforms are in use, which features are switched
+Theriac Pulse is Theriac's opt-in usage reporting. With the owner's consent, an instance sends one aggregate report a
+day to a collector run by the Theriac developer: which versions and platforms are in use, which features are switched
 on, and how much storage and traffic installations handle. Work then goes where installations actually are.
 
 > [!IMPORTANT]
-> Corium Pulse is **off** until the owner of an instance opts in. Nothing is sent before that, and `DO_NOT_TRACK=1`
-> or `CORIUM_NO_USAGE=1` in the service's environment keeps it off regardless of the setting.
+> Theriac Pulse is **off** until the owner of an instance opts in. Nothing is sent before that, and `DO_NOT_TRACK=1`
+> or `THERIAC_NO_USAGE=1` in the service's environment keeps it off regardless of the setting. The existing
+> `CORIUM_NO_USAGE=1` remains supported.
 
-The whole client is [`usage.py`](../usage.py), about 400 lines, written to be read. Configuration keys, the endpoint
-and environment variables keep their original `usage` names, so existing installations keep their choice.
+The client is [`usage.py`](../usage.py). Existing installations keep their consent setting and collector endpoint.
 
 > [!NOTE]
-> Corium Pulse is not **Corium Telemetry**. Corium Telemetry is the optional public statistics page an instance can
+> Theriac Pulse is not **Theriac Telemetry**. Theriac Telemetry is the optional public statistics page an instance can
 > publish about its own traffic ([telemetry/site/README.md](../telemetry/site/README.md)); it sends nothing to the
-> Corium developers.
+> Theriac developers.
 
 - [How it fits together](#how-it-fits-together)
 - [Consent](#consent)
@@ -45,13 +45,13 @@ sent.
 
 - **Installer:** `setup.py` asks once. Pressing Enter answers no.
 - **Dashboard:** on an instance installed or upgraded without an answer, the owner sees a prompt after signing in,
-  with **Share statistics**, **Don't share** and a full preview of the report. Closing the prompt leaves Corium Pulse
+  with **Share statistics**, **Don't share** and a full preview of the report. Closing the prompt leaves Theriac Pulse
   off and asks again on the next visit.
-- **Owner only:** only the owner account can see or change the setting, under **Health › System › Corium Pulse**.
+- **Owner only:** only the owner account can see or change the setting, under **Health › System › Theriac Pulse**.
   Administrators cannot, whatever their permissions.
-- **Environment:** `DO_NOT_TRACK=1` ([consoledonottrack.com](https://consoledonottrack.com)) or `CORIUM_NO_USAGE=1`
-  in the environment of the Corium process turns it off; the dashboard then shows which variable is set and disables
-  the opt-in button.
+- **Environment:** `DO_NOT_TRACK=1` ([consoledonottrack.com](https://consoledonottrack.com)) or `THERIAC_NO_USAGE=1`
+  in the environment of the Theriac process turns it off; the dashboard then shows which variable is set and disables
+  the opt-in button. `CORIUM_NO_USAGE=1` has the same effect.
 
 Opting in creates a random 128-bit installation ID and a separate random deletion key. Neither is derived from the
 machine, the site or anything else. The key is stored with the other secrets in `data/.env` (`STRATA_USAGE_KEY`).
@@ -66,7 +66,7 @@ significant digits (12 345 becomes 12 300); hardware sizes and installation age 
 | `schema` | `1` | Report format version |
 | `id` | `9d5f…cc25` | Random installation ID, created at opt-in |
 | `key` | | Random deletion key. Sent with every report, never shown in the preview. The collector stores only its SHA-256 |
-| `corium.version` | `0.6.0` | Corium version |
+| `corium.version` | `0.6.0` | Theriac version |
 | `corium.python` | `3.12` | Python major.minor |
 | `corium.days_installed` | `30` | Installation age, bucketed: 1, 7, 30, 90, 180, 365, 730, more |
 | `machine.family` | `Windows` | Windows, Linux, Darwin, FreeBSD or other |
@@ -94,12 +94,12 @@ The report is built from counts and fixed vocabularies, so it has no field that 
 domain names, URLs or paths, file or folder names, user names, e-mail addresses or other account details, user
 agents, countries, configuration values, credentials of the installation, or log lines.
 
-The HTTP request itself carries a `User-Agent: Corium/<version>` header, and the network path sees the sending
+The HTTP request itself carries a `User-Agent: Theriac/<version>` header, and the network path sees the sending
 machine's IP address; see [the collector](#the-collector) for what happens to it.
 
 ## When and how it is sent
 
-- **Trigger:** Corium's hourly housekeeping calls `usage.send()`. Opting in also sends the first report right away.
+- **Trigger:** Theriac's hourly housekeeping calls `usage.send()`. Opting in also sends the first report right away.
 - **Rate:** after a successful delivery the next report waits at least 20 hours; after a failed one, it is retried on
   the next hourly run.
 - **Transport:** one `POST` with a JSON body to `usage.endpoint` (default
@@ -114,7 +114,7 @@ host (`/v1/delete` beside `/v1/report`).
 
 ## Inspecting, disabling and deleting
 
-**Health › System › Corium Pulse** in the dashboard (owner only):
+**Health › System › Theriac Pulse** in the dashboard (owner only):
 
 | Control | What it does |
 | --- | --- |
@@ -130,13 +130,13 @@ From the command line, without sending anything:
 python usage.py --home <instance-folder> --show
 ```
 
-Backups never carry Corium Pulse state: a backup leaves out the `usage` settings, and a restore keeps the destination
+Backups never carry Theriac Pulse state: a backup leaves out the `usage` settings, and a restore keeps the destination
 installation's own consent, ID and key. Before uninstalling, use **Delete submitted statistics** if you want earlier
 reports removed.
 
 ## The collector
 
-The default collector is operated by the Corium developer. Its source is not part of this repository. As operated,
+The default collector is operated by the Theriac developer. Its source is not part of this repository. As operated,
 it:
 
 - accepts only `POST /v1/report` and `POST /v1/delete` (JSON, at most 32 KB) and answers every other request with 404;
@@ -159,4 +159,4 @@ Everything that leaves your installation can be checked locally: read `usage.py`
 `usage.py --show` with **View last submitted report**, or point `usage.endpoint` at a collector you run yourself and
 look at what arrives. What happens after the report reaches the developer's collector, described in
 [the collector](#the-collector), is a statement of how it is operated; you cannot verify it from your side. If that
-is not acceptable, leave Corium Pulse off or set `CORIUM_NO_USAGE=1`.
+is not acceptable, leave Theriac Pulse off or set `THERIAC_NO_USAGE=1`.

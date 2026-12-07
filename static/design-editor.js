@@ -161,7 +161,7 @@
     editor.on('component:selected', selectionChanged); editor.on('component:deselected', selectionChanged); selectionChanged();
     ['position', 'form-custom', 'form-bg', 'form-text', 'form-accent', 'form-border', 'form-radius'].forEach(id => $(id).addEventListener('input', () => { dirty = true; }));
     schedulePreview();
-    request('/api/instance').then(info => { $('canvas-brand').textContent = info.brand || 'CORIUM'; }).catch(() => {});
+    request('/api/instance').then(info => { $('canvas-brand').textContent = info.brand || 'THERIAC'; }).catch(() => {});
     $('setup').hidden = true; $('workspace').hidden = false; $('top-actions').hidden = false; $('license').hidden = false;
     requestAnimationFrame(() => editor.refresh());
     $('publish').hidden = kind !== 'login'; $('reset').hidden = kind !== 'login'; $('position-label').hidden = kind !== 'login';
@@ -227,7 +227,7 @@
   $('download').onclick = () => run($('download'), async () => {
     const result = await request('/api/design/render', { project: project() });
     const url = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'corium-error-page.html'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Error page downloaded. Upload it to your error-page drive and select it in Serving.');
+    const a = document.createElement('a'); a.href = url; a.download = 'theriac-error-page.html'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); notify('Error page downloaded. Upload it to your error-page drive and select it in Serving.');
   });
   $('title').textContent = 'Page builder';
   request(`/api/design?kind=${kind}`).then(async result => {

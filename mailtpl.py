@@ -1,4 +1,4 @@
-"""E-mail templates: every message Corium sends, in the look of its error pages, editable per instance.
+"""E-mail templates: every message Theriac sends, in the look of its error pages, editable per instance.
 
 Each kind of e-mail (KINDS) has four parts: subject, HTML, CSS and a plain-text version. The defaults live here; an
 instance overrides any part in its strata.json under "emails" (Settings › Emails, owner only: a template sees the
@@ -10,7 +10,7 @@ An empty part means the default; null drops the whole override.
 
 Template syntax, the same in every part:
     {{name}}               a variable. HTML-escaped in the HTML, as is in the text and subject, CSS-safe in the CSS
-    {{{name}}}             unescaped: only for the variables Corium builds as HTML itself (marked html=True below);
+    {{{name}}}             unescaped: only for the variables Theriac builds as HTML itself (marked html=True below);
                            any other variable is escaped anyway
     {{#name}}...{{/name}}  shown when the variable is set (not empty, not 0)
     {{^name}}...{{/name}}  shown when it isn't
@@ -42,7 +42,7 @@ def V(desc, sample, html_=False):
 
 COMMON = {
     "site": V("This site's name (the instance name)", "example.com"),
-    "brand": V("The dashboard's name from Settings › Branding, else Corium", "Corium"),
+    "brand": V("The dashboard's name from Settings › Branding, else Theriac", "Theriac"),
     "accent": V("This site's accent colour", DEFAULT_ACCENT),
     "dashboard": V("The dashboard's address, when known", "https://admin.example.com"),
     "date": V("When the e-mail was made, local time", "2026-11-01 08:00"),
@@ -61,7 +61,7 @@ SAMPLE_STATS = [("Requests", "184,220"), ("Data served", "42.17 GB"), ("Visitors
 
 # ---------------------------------------------------------------- the default look
 
-CSS = """/* The look of Corium's error pages. Simple rules (tag, .class, #id) are copied into style attributes when the
+CSS = """/* The look of Theriac's error pages. Simple rules (tag, .class, #id) are copied into style attributes when the
    e-mail is sent; the @media rules at the end stay in <style> for the mail apps that read them. */
 body { margin: 0; padding: 0; background-color: #ececec; -webkit-text-size-adjust: 100%; }
 .page { background-color: #ececec; }
@@ -214,7 +214,7 @@ KINDS = {
         "html": page("Alerts", "{{count}} new alert{{#plural}}s{{/plural}}", "{{title}}",
                      "{{summary}}",
                      '<table role="presentation" class="al" cellpadding="0" cellspacing="0" border="0">{{{alerts_html}}}</table>',
-                     "<p>Corium noticed something on <strong>{{site}}</strong> that needs a look. The highest level "
+                     "<p>Theriac noticed something on <strong>{{site}}</strong> that needs a look. The highest level "
                      "in this e-mail is <strong>{{severity}}</strong>.</p>",
                      "<ul><li>Open the Alerts view{{#dashboard}} in <a href=\"{{dashboard}}\">the dashboard</a>"
                      "{{/dashboard}} and mark them done once handled.</li><li>Change which levels are e-mailed under "
@@ -242,7 +242,7 @@ KINDS = {
                            ("Data", "{{data_served}}", "", "sent")) +
                      '<div style="height:18px;line-height:18px">&nbsp;</div>'
                      '<table role="presentation" class="st" cellpadding="0" cellspacing="0" border="0">{{{stats_html}}}</table>',
-                     "<p>Corium's summary of the past {{span}} on <strong>{{site}}</strong>. Probe and "
+                     "<p>Theriac's summary of the past {{span}} on <strong>{{site}}</strong>. Probe and "
                      "suspicious requests are kept out of the error counts.</p>",
                      "<ul><li>Look closer in Traffic and Security{{#dashboard}} in <a href=\"{{dashboard}}\">the "
                      "dashboard</a>{{/dashboard}}.</li><li>Turn the report off or change its hour under Alerts › "
@@ -256,9 +256,9 @@ KINDS = {
         "subject": "[{{site}}] Test message",
         "html": page("Test", "It works", "E-mail from {{site}} reaches you",
                      "This is a test from {{site}}.",
-                     nodes(("Corium", "{{site}}", "", "Working"), ("Mail provider", "Delivery", "", "Working"),
+                     nodes(("Theriac", "{{site}}", "", "Working"), ("Mail provider", "Delivery", "", "Working"),
                            ("You", "Inbox", "", "Working")),
-                     "<p><strong>{{requested_by}}</strong> sent this test from Corium to check that alerts, "
+                     "<p><strong>{{requested_by}}</strong> sent this test from Theriac to check that alerts, "
                      "reports and sign-in codes can reach this address.</p>",
                      "<p>Nothing. If it landed in spam, mark it as not spam so the real alerts don't.</p>"),
         "text": "This is a test from {{site}}, sent by {{requested_by}}. E-mail delivery works." + SIGN,
@@ -548,7 +548,7 @@ def common(extra=None):
     inst = CFG.get("instance") or {}
     acc = str(inst.get("accent") or "")
     lt = time.localtime()
-    return dict({"site": inst.get("name") or inst.get("brand") or "Corium", "brand": inst.get("brand") or "Corium",
+    return dict({"site": inst.get("name") or inst.get("brand") or "Theriac", "brand": inst.get("brand") or "Theriac",
                  "accent": acc if re.fullmatch(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}", acc) else DEFAULT_ACCENT,
                  "dashboard": core.dashboard_url(),
                  "date": time.strftime("%Y-%m-%d %H:%M", lt), "year": str(lt.tm_year)}, **(extra or {}))

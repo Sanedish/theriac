@@ -37,12 +37,23 @@ calls.clear()
 alerts.send_smtp({"host": "mail.example.com", "port": 465, "security": "tls", "user": "u", "password": "p"}, *args)
 assert calls[0] == ("open", "SMTP_SSL", "mail.example.com", 465) and ("starttls",) not in calls
 
-calls.clear()  # a LAN relay without TLS and without sign-in
-alerts.send_smtp({"host": "10.0.0.5", "security": "none"}, *args)
-assert calls[0] == ("open", "SMTP", "10.0.0.5", 25) and [c[0] for c in calls[1:]] == ["send"], calls
+for local in ("localhost", "127.0.0.1", "[::1]"):  # a relay on this computer, without TLS and without sign-in
+    calls.clear()
+    alerts.send_smtp({"host": local, "security": "none"}, *args)
+    assert calls[0] == ("open", "SMTP", local, 25) and [c[0] for c in calls[1:]] == ["send"], calls
+
+for remote in ("10.0.0.5", "mail.example.com", "localhost.example.com", "127.0.0.1.nip.io"):
+    calls.clear()  # sign-in codes and reset links never cross a network in clear text
+    try:
+        alerts.send_smtp({"host": remote, "security": "none"}, *args)
+        raise SystemExit("FAIL: unencrypted SMTP to %s" % remote)
+    except RuntimeError:
+        assert calls == [], calls
+    assert alerts.smtp_problem({"host": remote, "security": "none"}), remote
+assert not alerts.smtp_problem({"host": "10.0.0.5", "security": "starttls"})
 
 try:  # never a password over plain text
-    alerts.send_smtp({"host": "10.0.0.5", "security": "none", "user": "u", "password": "p"}, *args)
+    alerts.send_smtp({"host": "127.0.0.1", "security": "none", "user": "u", "password": "p"}, *args)
     raise SystemExit("FAIL: password sent without encryption")
 except RuntimeError:
     pass

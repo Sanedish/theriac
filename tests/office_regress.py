@@ -9,10 +9,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from testenv import BASE, HOSTPORT, PORT  # noqa: E402,F401
 
 DB = sys.argv[1]
 assert "scratchpad" in DB.replace("\\", "/")
-BASE = "http://127.0.0.1:8190"
 c = sqlite3.connect(DB)
 
 

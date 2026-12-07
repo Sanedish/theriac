@@ -758,6 +758,120 @@ class TestVideoJobs(Base):
         self.assertEqual(self.job(jid)["result"], {"variant": "orig", "reason": "already_av1"})
         self.assertEqual(self.db.variant(self.key(w, "/av1.mkv", "auto:webm:v2"))["beneficial"], 0)
 
+    def alac_info(self, full, vcodec="h264"):
+        info = video_info(full, 4096)
+        info.update(ext="mkv", container="matroska,webm")
+        info["video"]["codec"] = vcodec
+        info["audio"] = [{"codec": "alac", "channels": 2, "channel_layout": "stereo", "sample_rate": 48000}]
+        return info
+
+    def test_audio_fix_copies_a_skipped_sources_video(self):
+        """audio_fix: an HEVC + ALAC recording (skipped for MP4) gets the video copied and only the audio converted,
+        on the CPU slot, and the variant is kept although it is not smaller."""
+        self.conf["video"].update(format="mp4", audio_fix=True)
+        full = self.put("/obs.mkv", b"\0" * 4096)
+        jid = self.enqueue("video", "/obs.mkv", params='{"want":"mp4"}')
+        w = self.make_worker()
+        plans = []
+
+        def tc(src, dst, plan, conf):
+            plans.append(plan)
+            with open(dst, "wb") as f:
+                f.write(b"\0\0\0\x18ftypisom" + b"\0" * 4000)
+            return sresult(0)
+        with mock.patch.object(video, "available", return_value=dict(VIDEO_OK, codec="h264", format="mp4")), \
+                mock.patch.object(video, "probe", return_value=self.alac_info(full, "hevc")), \
+                mock.patch.object(video, "transcode", tc):
+            self.step(w, "encode")
+        self.assertEqual([(p["codec"], p["audio"]) for p in plans], [("copy", "aac")])
+        row = self.db.variant(self.key(w, "/obs.mkv", video.spec("mp4", self.conf)))
+        self.assertEqual((row["beneficial"], row["fmt"]), (1, "mp4"))
+        res = self.job(jid)["result"]
+        self.assertEqual((res["variant"], res["codec"], res["audio"], res.get("audio_fix")), ("mp4", "copy", "aac", True))
+
+    def test_audio_fix_keeps_the_video_when_its_encode_does_not_pay_off(self):
+        self.conf["video"].update(format="mp4", audio_fix=True)
+        full = self.put("/obs.mkv", b"\0" * 4096)
+        jid = self.enqueue("video", "/obs.mkv", params='{"want":"mp4"}')
+        w = self.make_worker()
+        codecs = []
+
+        def tc(src, dst, plan, conf):
+            codecs.append(plan["codec"])
+            with open(dst, "wb") as f:
+                f.write(b"\0\0\0\x18ftypisom" + b"\0" * 4000)        # 98 %: not worth it
+            return sresult(0)
+        with mock.patch.object(video, "available", return_value=dict(VIDEO_OK, codec="h264", format="mp4")), \
+                mock.patch.object(video, "probe", return_value=self.alac_info(full)), \
+                mock.patch.object(video, "transcode", tc):
+            self.step(w, "encode")
+        self.assertEqual(codecs, ["h264", "copy"])
+        self.assertEqual(self.db.variant(self.key(w, "/obs.mkv", video.spec("mp4", self.conf)))["beneficial"], 1)
+        self.assertEqual(self.job(jid)["result"]["codec"], "copy")
+
+    def test_audio_fix_skips_an_encode_already_judged_under_another_host(self):
+        """The metadata token makes one variant key per host; an encode found not worth it under one of them is not
+        repeated for another host's key: only the audio is converted."""
+        self.conf["video"].update(format="mp4", audio_fix=True)
+        full = self.put("/obs.mkv", b"\0" * 4096)
+        w = self.make_worker()
+        base, st = video.spec("mp4", self.conf), os.stat(full)
+        self.db.put_variant(self.key(w, "/obs.mkv", base + ":m=aaa"), mount=1, path="/obs.mkv", src_size=st.st_size,
+                            src_mtime=st.st_mtime, kind="vid", fmt="mp4", spec=base + ":m=aaa", file=None, bytes=5000,
+                            src_bytes=st.st_size, secs=9, beneficial=0)
+        jid = self.enqueue("video", "/obs.mkv", params=json.dumps({"want": "mp4", "spec": base + ":m=bbb"}))
+        codecs = []
+
+        def tc(src, dst, plan, conf):
+            codecs.append(plan["codec"])
+            with open(dst, "wb") as f:
+                f.write(b"\0\0\0\x18ftypisom" + b"\0" * 4000)
+            return sresult(0)
+        with mock.patch.object(video, "available", return_value=dict(VIDEO_OK, codec="h264", format="mp4")), \
+                mock.patch.object(video, "probe", return_value=self.alac_info(full)), \
+                mock.patch.object(video, "transcode", tc):
+            self.step(w, "encode")
+        self.assertEqual(codecs, ["copy"])
+        self.assertEqual(self.db.variant(self.key(w, "/obs.mkv", base + ":m=bbb"))["beneficial"], 1)
+        self.assertEqual(self.job(jid)["state"], "done")
+
+    def test_audio_fix_rechecks_older_decisions_once(self):
+        """A source left as it is before audio_fix was on is looked at again: fine audio only re-marks the decision,
+        unplayable audio gets fixed."""
+        full = self.put("/old.mkv", b"\0" * 4096)
+        good = self.put("/good.mp4", b"\0" * 4096)
+        self.conf["video"].update(format="mp4")
+        w = self.make_worker()
+        spec = video.spec("mp4", self.conf)
+        for rel, f in (("/old.mkv", full), ("/good.mp4", good)):
+            st = os.stat(f)
+            self.db.put_variant(self.key(w, rel, spec), mount=1, path=rel, src_size=st.st_size,
+                                src_mtime=st.st_mtime, kind="vid", fmt="orig", spec=spec, file=None, bytes=None,
+                                src_bytes=st.st_size, secs=0, beneficial=0)
+        self.conf["video"]["audio_fix"] = True
+        w = self.make_worker()
+        jid = self.enqueue("video", "/old.mkv", params='{"want":"mp4","audio_check":1}')
+        jid2 = self.enqueue("video", "/good.mp4", params='{"want":"mp4","audio_check":1}')
+        codecs = []
+
+        def tc(src, dst, plan, conf):
+            codecs.append(plan["codec"])
+            with open(dst, "wb") as f:
+                f.write(b"\0\0\0\x18ftypisom" + b"\0" * 4000)
+            return sresult(0)
+        infos = {full: self.alac_info(full), good: video_info(good, 4096)}
+        with mock.patch.object(video, "available", return_value=dict(VIDEO_OK, codec="h264", format="mp4")), \
+                mock.patch.object(video, "probe", side_effect=lambda p, c: infos[p]), \
+                mock.patch.object(video, "transcode", tc):
+            self.step(w, "encode")
+            self.step(w, "encode")
+        self.assertEqual(codecs, ["copy"])                    # no second full encode of the H.264 source
+        self.assertEqual(self.job(jid)["result"]["codec"], "copy")
+        self.assertEqual(self.job(jid2)["result"], {"variant": "orig", "reason": "not_beneficial"})
+        row = self.db.variant(self.key(w, "/good.mp4", spec))
+        self.assertEqual((row["beneficial"], row["reason"]), (0, "not_beneficial" + video.AUDIO_CHECKED))
+        self.assertFalse(video.needs_audio_recheck(row, self.conf))
+
 
 # ---------------------------------------------------------------------------------------------------- housekeeping
 

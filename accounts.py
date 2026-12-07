@@ -41,13 +41,13 @@ PERMISSIONS = [
     ("analytics.read", "Traffic statistics", "insight", "Aggregated traffic, content and performance views"),
     ("analytics.visitors", "Visitor details", "insight", "Individual requests: IP addresses, user agents, locations (personal data)"),
     ("alerts.read", "See alerts", "insight", "Open alerts and their history"),
-    ("logs.runtime", "Process log", "insight", "Corium's own runtime log"),
+    ("logs.runtime", "Process log", "insight", "Theriac's own runtime log"),
     ("logs.access", "Website request log", "insight", "Raw Caddy request log (contains IP addresses)"),
     ("audit.read", "Account activity", "insight", "Every account's activity ledger"),
     ("system.read", "System health", "insight", "Processes, database size and retention"),
     ("serving.read", "View serving setup", "insight", "Drives, rules, blacklist and links (read only)"),
     ("network.read", "View network setup", "insight", "Cloudflare zone, DNS and tunnel (read only)"),
-    ("code.read", "Read source code", "insight", "Browse Corium's source in the web IDE (read only)"),
+    ("code.read", "Read source code", "insight", "Browse Theriac's source in the web IDE (read only)"),
     ("media.read", "View media pipeline", "insight", "Media processing status, holds and jobs"),
     ("alerts.ack", "Acknowledge alerts", "operate", "Mark alerts as handled"),
     ("alerts.config", "Alert rules", "operate", "Alert thresholds, digest and test messages (except mail sender)"),
@@ -63,9 +63,9 @@ PERMISSIONS = [
     ("network.ingress", "Tunnel routes", "operate", "Change cloudflared ingress rules"),
     ("network.zone", "Zone settings", "operate", "Change Cloudflare zone settings"),
     ("network.tunnel", "Restart tunnel", "operate", "Restart cloudflared"),
-    ("network.expose", "Expose services", "operate", "Publish local services under Corium's primary domain (DNS + route + drive)"),
+    ("network.expose", "Expose services", "operate", "Publish local services under Theriac's primary domain (DNS + route + drive)"),
     ("system.retention", "Retention", "operate", "Change statistic retention"),
-    ("system.optimize", "Database maintenance", "operate", "Optimize and checkpoint Corium's database"),
+    ("system.optimize", "Database maintenance", "operate", "Optimize and checkpoint Theriac's database"),
     ("system.settings", "Dashboard settings", "operate", "Upload, link-abuse and smart-sort defaults"),
     ("system.compression", "Compression runs", "operate", "Start precompression scans"),
     ("media.manage", "Manage media pipeline", "operate", "Change media processing and resolve holds"),
@@ -545,16 +545,25 @@ def hmac_code(user, email, code, purpose):
     return hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()
 
 
+CODE_SECONDS = 600     # an e-mailed code is valid this long
+CHANGE_COOLDOWN = 60   # seconds between two e-mail-change codes for one account
+
+
 def send_code(user, email, sender, ip="", purpose="login", base=None):
     if not EMAIL_RE.fullmatch(str(email or "")):
         raise ValueError("Add a valid e-mail address before signing in")
     if not alerts.mail_ready():
         raise ValueError("E-mail isn't set up. Ask the owner to set it up in Settings.")
     code = "%06d" % secrets.randbelow(1000000)
-    expiry = time.time() + 600
+    expiry = time.time() + CODE_SECONDS
     db = core.connect()
     try:
         with db:
+            if purpose == "email-change":  # one a minute per account: the request names any address to mail
+                row = db.execute("SELECT expires FROM account_code WHERE user=? COLLATE NOCASE AND purpose=?",
+                                 [user, purpose]).fetchone()
+                if row and row[0] - CODE_SECONDS > time.time() - CHANGE_COOLDOWN:
+                    raise ValueError("A code was just sent. Wait a minute before asking for another one.")
             db.execute("INSERT INTO account_code(user,email,digest,expires,attempts,purpose) VALUES(?,?,?,?,0,?) "
                        "ON CONFLICT(user) DO UPDATE SET email=excluded.email,digest=excluded.digest,expires=excluded.expires,attempts=0,purpose=excluded.purpose",
                        (user, email, hmac_code(user, email, code, purpose), expiry, purpose))
@@ -566,7 +575,7 @@ def send_code(user, email, sender, ip="", purpose="login", base=None):
     # Alerts owns rate limiting and provider details; send only to the account's address.
     if sender is None:
         raise ValueError("E-mail sender is not ready")
-    sender.send_to([email], m["subject"], m["text"], m["html"], kind="code")
+    sender.send_to([email], m["subject"], m["text"], m["html"], kind="email-change" if purpose == "email-change" else "code")
     core.audit_event(ip, user, "email-otp.send", purpose)
     return expiry
 
@@ -610,19 +619,6 @@ def accept_privacy(user, ip):
     finally:
         db.close()
     core.audit(ip, user, "privacy.accept", PRIVACY_VERSION)
-
-
-def update_email(user, email):
-    email = str(email or "").strip().lower()
-    if not EMAIL_RE.fullmatch(email):
-        raise ValueError("Enter a valid e-mail address")
-    db = core.connect()
-    try:
-        with db:
-            db.execute("UPDATE account SET email=?,email_verified=0,updated=? WHERE user=? COLLATE NOCASE",
-                       (email, time.time(), user))
-    finally:
-        db.close()
 
 
 def confirm_email(user, email=None):
@@ -745,19 +741,6 @@ def issue_invite(username, email, role, permissions, created_by, preset=None, mo
     except Exception:
         pass
     return token, expires
-
-
-def cancel_invite(token):
-    token_hash = auth.token_hash(str(token or ""))
-    db = core.connect()
-    try:
-        row = db.execute("SELECT user FROM account_invite WHERE token_hash=?", [token_hash]).fetchone()
-        if row:
-            with db:
-                db.execute("DELETE FROM account_invite WHERE token_hash=?", [token_hash])
-                db.execute("DELETE FROM account WHERE user=? COLLATE NOCASE AND password_hash=''", [row[0]])
-    finally:
-        db.close()
 
 
 def use_invite(token, password, privacy_accepted, ip):

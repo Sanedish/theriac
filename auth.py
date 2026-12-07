@@ -9,6 +9,8 @@ import base64
 import collections
 import hashlib
 import hmac
+import ipaddress
+import os
 import secrets
 import struct
 import sys
@@ -32,15 +34,31 @@ def hash_password(password):
     return "pbkdf2_sha256$%d$%s$%s" % (ITERATIONS, base64.b64encode(salt).decode(), base64.b64encode(dk).decode())
 
 
-def verify_password(password, stored):
+class Busy(RuntimeError):
+    """Every password-check slot stayed taken: answer 429 instead of queueing another 600k-iteration hash."""
+
+
+# Each check is about half a second of one core and the server has no thread limit: guesses spread over many addresses
+# would otherwise keep every core busy and stall the dashboard and the gate with it.
+HASH_SLOTS = threading.BoundedSemaphore(max(2, min(8, (os.cpu_count() or 2) // 2)))
+
+
+def verify_password(password, stored, wait=5.0):
+    """True when `password` matches the stored PBKDF2 hash. Raises Busy when no hashing slot frees up within `wait`."""
     try:
         algo, iters, salt, dk = stored.split("$")
         if algo != "pbkdf2_sha256":
             return False
-        calc = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), base64.b64decode(salt), int(iters))
-        return hmac.compare_digest(calc, base64.b64decode(dk))
-    except (ValueError, TypeError):
+        salt, dk, iters = base64.b64decode(salt), base64.b64decode(dk), int(iters)
+    except (ValueError, TypeError, AttributeError):
         return False
+    if not HASH_SLOTS.acquire(timeout=wait):
+        raise Busy("too many sign-in attempts at once - try again in a moment")
+    try:
+        calc = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+    finally:
+        HASH_SLOTS.release()
+    return hmac.compare_digest(calc, dk)
 
 
 def token_hash(token):
@@ -85,7 +103,10 @@ def cors_password_ok(stored, token):
     with _CORS_LOCK:
         if _CORS_OK.get(h) == stored:
             return True
-    if not verify_password(token, stored):
+    try:
+        if not verify_password(token, stored):
+            return False
+    except Busy:  # answered like a wrong password: the caller counts it against the address
         return False
     with _CORS_LOCK:
         if len(_CORS_OK) > 16:
@@ -119,7 +140,7 @@ def totp_verify(secret, code, last_step=0, window=1):
     return None
 
 
-def totp_uri(secret, user, issuer="Corium"):
+def totp_uri(secret, user, issuer="Theriac"):
     import urllib.parse
     return "otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30" % (
         urllib.parse.quote(issuer), urllib.parse.quote(user), secret, urllib.parse.quote(issuer))
@@ -194,6 +215,10 @@ def trust_ok(key, token, user, bind):
 # ---------------------------------------------------------------- sessions
 
 class Sessions:
+    """A session lasts its ttl from sign-in (the instance's session_hours unless the account has a shorter limit).
+    Use renews it only up to that point: renewing it past sign-in + ttl kept a cookie that was used once a fortnight
+    valid forever, the owner's included."""
+
     def __init__(self, hours):
         self.ttl = hours * 3600
         self.lock = threading.Lock()
@@ -214,17 +239,21 @@ class Sessions:
             s = self.by_hash.get(h)
             if not s:
                 return None
-            if s["exp"] < time.time():
+            if min(s["exp"], self.ends(s)) < time.time():
                 del self.by_hash[h]
                 return None
             return s
+
+    def ends(self, s):
+        """When session `s` ends however much it is used."""
+        return (s.get("created") or 0) + max(s.get("ttl") or 0, self.ttl)
 
     def check(self, token):
         s = self.get(token)
         if not s:
             return None
         with self.lock:
-            s["exp"] = time.time() + s["ttl"]  # sliding expiry
+            s["exp"] = min(time.time() + s["ttl"], self.ends(s))
             return s["user"]
 
     def fail_attempt(self, token, max_attempts=5):
@@ -257,31 +286,88 @@ class Sessions:
             return sum(1 for s in self.by_hash.values() if s["exp"] > now)
 
 
-class Limiter:
-    """At most `limit` failed attempts per client per `window` seconds."""
+def client_key(key):
+    """The unit an address is counted in: one IPv6 /64 (a single customer line hands out the whole /64, so counting
+    each /128 gave one attacker unlimited budgets), an IPv4-mapped address as its IPv4 address. Anything that is not
+    an address (a user name key) is returned as it is."""
+    try:
+        addr = ipaddress.ip_address(str(key))
+    except ValueError:
+        return key
+    if addr.version == 6:
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network("%s/64" % addr, strict=False))
+    return str(addr)
 
-    def __init__(self, limit=8, window=900):
-        self.limit, self.window = limit, window
+
+class Limiter:
+    """At most `limit` failed attempts per client per `window` seconds. Address keys are counted per client_key().
+    Keys with no failure left in the window are dropped, and at most `max_keys` are kept: every bearer request and
+    every sign-in looks a key up, so keeping them all let anyone grow the process without limit."""
+
+    def __init__(self, limit=8, window=900, max_keys=20000):
+        self.limit, self.window, self.max_keys = limit, window, max_keys
         self.lock = threading.Lock()
-        self.fails = collections.defaultdict(collections.deque)
+        self.fails = {}
+
+    def _recent(self, key, now):
+        q = self.fails.get(key)
+        if q is None:
+            return 0
+        while q and q[0] < now - self.window:
+            q.popleft()
+        if not q:
+            del self.fails[key]
+            return 0
+        return len(q)
 
     def recent(self, ip):
         with self.lock:
-            q = self.fails[ip]
-            while q and q[0] < time.time() - self.window:
-                q.popleft()
-            return len(q)
+            return self._recent(client_key(ip), time.time())
 
     def blocked(self, ip):
         return self.recent(ip) >= self.limit
 
     def fail(self, ip):
+        key, now = client_key(ip), time.time()
         with self.lock:
-            self.fails[ip].append(time.time())
+            if key not in self.fails and len(self.fails) >= self.max_keys:
+                for k in list(self.fails):
+                    self._recent(k, now)
+                if len(self.fails) >= self.max_keys:  # still full: the clients that failed longest ago go first
+                    for k in sorted(self.fails, key=lambda k: self.fails[k][-1])[:len(self.fails) // 10 + 1]:
+                        del self.fails[k]
+            self.fails.setdefault(key, collections.deque()).append(now)
+            return len(self.fails[key])
 
     def ok(self, ip):
         with self.lock:
-            self.fails.pop(ip, None)
+            self.fails.pop(client_key(ip), None)
+
+
+class Throttle(Limiter):
+    """A per-account budget that slows guessing down without locking the account: past `limit` failures in `window`
+    the key gets one attempt per `spacing` seconds, whichever address it comes from. A hard lock would let anyone on
+    the internet keep the owner out; this only stretches a distributed guesser to a few attempts a minute."""
+
+    def __init__(self, limit=10, window=900, spacing=30, max_keys=20000):
+        super().__init__(limit, window, max_keys)
+        self.spacing = spacing
+        self.last = {}  # key -> time of the last attempt let through while over the budget
+
+    def allow(self, key):
+        key, now = client_key(key), time.time()
+        with self.lock:
+            if self._recent(key, now) < self.limit:
+                self.last.pop(key, None)
+                return True
+            if now - self.last.get(key, 0) < self.spacing:
+                return False
+            if len(self.last) >= self.max_keys:
+                self.last.clear()
+            self.last[key] = now  # claimed before the slow password check, so parallel requests can't share it
+            return True
 
 
 def cookie_value(header, name=COOKIE):
@@ -310,18 +396,18 @@ if __name__ == "__main__":
         keep = [k for k in CFG["auth"].get("api_keys") or [] if k.get("name") != sys.argv[2]]
         save_config({"auth": {"api_keys": keep + [{"name": sys.argv[2], "hash": token_hash(key), "created": int(time.time())}]}})
         print(key)
-        print("stored as API key %r (replaces any key of that name) - restart Corium to load it" % sys.argv[2])
+        print("stored as API key %r (replaces any key of that name) - restart Theriac to load it" % sys.argv[2])
         sys.exit(0)
     if len(sys.argv) in (2, 3) and sys.argv[1] == "--cors-password":  # the password comes from stdin, never argv
         if sys.argv[2:] == ["off"]:
             save_config({"auth": {"cors_password_hash": ""}})
-            print("CORS password removed - restart Corium to apply")
+            print("CORS password removed - restart Theriac to apply")
             sys.exit(0)
         pw = getpass.getpass("CORS password: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\r\n")
         if len(pw) < 8:
             sys.exit("the password must have at least 8 characters")
         save_config({"auth": {"cors_password_hash": hash_password(pw)}})
-        print("stored the CORS password (PBKDF2) - restart Corium to apply")
+        print("stored the CORS password (PBKDF2) - restart Theriac to apply")
         sys.exit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--email":
         new_email = sys.argv[2].strip().lower()
@@ -359,7 +445,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:] == ["--totp", "off"]:
         save_config({"auth": {"totp_secret": "", "recovery": [], "totp_last": 0}})
-        print("removed the owner's authenticator app. Restart Corium to apply it.")
+        print("removed the owner's authenticator app. Restart Theriac to apply it.")
         mail = CFG.get("alerts", {})
         if not alerts.mail_ready(mail):
             print("E-mail isn't set up either, so the owner can't sign in until you run: python auth.py --totp")
@@ -390,7 +476,7 @@ if __name__ == "__main__":
         print("\nThe owner now signs in with a code from this app. If you lose your phone, each of these recovery codes "
               "works once instead:")
         print("\n".join("  " + c for c in codes))
-        print("They are shown only now. Restart Corium to use the app.")
+        print("They are shown only now. Restart Theriac to use the app.")
         sys.exit(0)
     if len(sys.argv) != 2:
         sys.exit("usage: python auth.py --home <dir> <username> | --api-key <name> | --email <addr> | --resend <key> <from> | "

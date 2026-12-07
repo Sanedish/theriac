@@ -1,4 +1,4 @@
-"""In-process OpenCL / CUDA GPU compute engine for audio DSP/transcoding, image Lanczos-3 scaling, and Gaussian blur.
+"""In-process OpenCL / CUDA GPU compute engine for audio DSP/transcoding and image Lanczos-3 scaling.
 
 Uses the system's OpenCL runtime (`OpenCL.dll` on Windows -> NVIDIA CUDA / AMD / Intel GPU; `libOpenCL.so.1` on Linux)
 via pure `ctypes` with zero external package dependencies, keeping full compatibility with `pythonw` / Task Scheduler.
@@ -7,10 +7,8 @@ When a hardware GPU is available and enabled, heavy floating-point signal and pi
     multi-channel ITU-R BS.775 stereo downmixing, psychoacoustic low-pass anti-aliasing filter tuned to target bitrate,
     parallel peak/RMS envelope limiting, and TPDF triangular dithering on the GPU.
   * Image scaling: 2-pass separable premultiplied-alpha Lanczos-3 resampling on the GPU.
-  * Card / preview backdrop filtering: 2-pass separable Gaussian blur on the GPU.
 """
 import ctypes
-import math
 import os
 import struct
 import sys
@@ -29,7 +27,7 @@ _LOCK = threading.Lock()
 _CTX_LOCK = threading.Lock()
 _STATE = {"init": False, "ok": False, "device_name": "", "platform_name": "", "ctx": None, "queue": None,
           "prog": None, "k_audio_sinc": None, "k_audio_peak": None, "k_img_h": None, "k_img_v": None,
-          "k_blur_h": None, "k_blur_v": None, "ocl": None, "calls_audio": 0, "calls_image": 0}
+          "ocl": None, "calls_audio": 0, "calls_image": 0}
 
 CL_DEVICE_TYPE_GPU = 4
 CL_PLATFORM_NAME = 0x0902
@@ -217,58 +215,6 @@ __kernel void resize_vert_rgba(
     uchar ua = (uchar)rint(a);
     dst[dy * dw + dx] = (uchar4)(r, g, b, ua);
 }
-
-__kernel void blur_horiz_rgba(
-    __global const uchar4* src,
-    __global float4* tmp,
-    const int w,
-    const int h,
-    const int radius,
-    const float inv_two_sigma2
-) {
-    int x = get_global_id(0);
-    int y = get_global_id(1);
-    if (x >= w || y >= h) return;
-    float4 acc = (float4)(0.0f);
-    float wsum = 0.0f;
-    int row = y * w;
-    for (int k = -radius; k <= radius; k++) {
-        int cx = clamp(x + k, 0, w - 1);
-        float wt = native_exp(-(float)(k * k) * inv_two_sigma2);
-        uchar4 p = src[row + cx];
-        acc += (float4)((float)p.x, (float)p.y, (float)p.z, (float)p.w) * wt;
-        wsum += wt;
-    }
-    tmp[row + x] = acc / fmax(wsum, 1e-6f);
-}
-
-__kernel void blur_vert_rgba(
-    __global const float4* tmp,
-    __global uchar4* dst,
-    const int w,
-    const int h,
-    const int radius,
-    const float inv_two_sigma2
-) {
-    int x = get_global_id(0);
-    int y = get_global_id(1);
-    if (x >= w || y >= h) return;
-    float4 acc = (float4)(0.0f);
-    float wsum = 0.0f;
-    for (int k = -radius; k <= radius; k++) {
-        int cy = clamp(y + k, 0, h - 1);
-        float wt = native_exp(-(float)(k * k) * inv_two_sigma2);
-        acc += tmp[cy * w + x] * wt;
-        wsum += wt;
-    }
-    float4 out = acc / fmax(wsum, 1e-6f);
-    dst[y * w + x] = (uchar4)(
-        (uchar)rint(clamp(out.x, 0.0f, 255.0f)),
-        (uchar)rint(clamp(out.y, 0.0f, 255.0f)),
-        (uchar)rint(clamp(out.z, 0.0f, 255.0f)),
-        (uchar)rint(clamp(out.w, 0.0f, 255.0f))
-    );
-}
 """
 
 
@@ -365,9 +311,7 @@ def _init_opencl():
             k_peak = ocl.clCreateKernel(prog, b"audio_peak_scan", ctypes.byref(err))
             k_ih = ocl.clCreateKernel(prog, b"resize_horiz_rgba", ctypes.byref(err))
             k_iv = ocl.clCreateKernel(prog, b"resize_vert_rgba", ctypes.byref(err))
-            k_bh = ocl.clCreateKernel(prog, b"blur_horiz_rgba", ctypes.byref(err))
-            k_bv = ocl.clCreateKernel(prog, b"blur_vert_rgba", ctypes.byref(err))
-            if not all((k_sinc, k_peak, k_ih, k_iv, k_bh, k_bv)):
+            if not all((k_sinc, k_peak, k_ih, k_iv)):
                 return False
 
             _STATE.update(
@@ -375,7 +319,6 @@ def _init_opencl():
                 device_name=dev_name, platform_name=plat_name,
                 k_audio_sinc=k_sinc, k_audio_peak=k_peak,
                 k_img_h=k_ih, k_img_v=k_iv,
-                k_blur_h=k_bh, k_blur_v=k_bv,
             )
             return True
         except Exception:
@@ -616,87 +559,6 @@ def gpu_resize_image(im, tw, th):
 
             _STATE["calls_image"] += 1
             out_im = Image.frombytes("RGBA", (tw, th), bytes(out_ba))
-            if orig_mode != "RGBA":
-                out_im = out_im.convert(orig_mode)
-            return out_im
-        finally:
-            if d_dst:
-                ocl.clReleaseMemObject(d_dst)
-            if d_tmp:
-                ocl.clReleaseMemObject(d_tmp)
-            ocl.clReleaseMemObject(d_src)
-
-
-def gpu_gaussian_blur_image(im, radius):
-    """2-pass separable Gaussian blur on the GPU (for audio/link preview cards)."""
-    if Image is None or not available() or im is None or radius <= 0:
-        return None
-    w, h = im.size
-    if w < 1 or h < 1:
-        return None
-    orig_mode = im.mode
-    rgba = im if orig_mode == "RGBA" else im.convert("RGBA")
-    raw_in = rgba.tobytes()
-    byte_len = w * h * 4
-    if len(raw_in) != byte_len:
-        return None
-
-    sigma = float(radius)
-    rad = min(96, max(1, int(math.ceil(sigma * 2.5))))
-    inv_two_sigma2 = 1.0 / max(1e-5, 2.0 * sigma * sigma)
-
-    ocl = _STATE["ocl"]
-    ctx = _STATE["ctx"]
-    queue = _STATE["queue"]
-    bh = _STATE["k_blur_h"]
-    bv = _STATE["k_blur_v"]
-
-    in_ba = bytearray(raw_in)
-    in_buf = (ctypes.c_char * byte_len).from_buffer(in_ba)
-
-    with _CTX_LOCK:
-        err = ctypes.c_int()
-        d_src = ocl.clCreateBuffer(ctx, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, byte_len, ctypes.addressof(in_buf), ctypes.byref(err))
-        if not d_src or err.value != 0:
-            return None
-        d_tmp = None
-        d_dst = None
-        try:
-            d_tmp = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, w * h * 16, None, ctypes.byref(err))
-            if not d_tmp or err.value != 0:
-                return None
-            d_dst = ocl.clCreateBuffer(ctx, CL_MEM_WRITE_ONLY, byte_len, None, ctypes.byref(err))
-            if not d_dst or err.value != 0:
-                return None
-
-            ocl.clSetKernelArg(bh, 0, ctypes.sizeof(ctypes.c_void_p), ctypes.byref(ctypes.c_void_p(d_src)))
-            ocl.clSetKernelArg(bh, 1, ctypes.sizeof(ctypes.c_void_p), ctypes.byref(ctypes.c_void_p(d_tmp)))
-            ocl.clSetKernelArg(bh, 2, 4, ctypes.byref(ctypes.c_int(w)))
-            ocl.clSetKernelArg(bh, 3, 4, ctypes.byref(ctypes.c_int(h)))
-            ocl.clSetKernelArg(bh, 4, 4, ctypes.byref(ctypes.c_int(rad)))
-            ocl.clSetKernelArg(bh, 5, 4, ctypes.byref(ctypes.c_float(inv_two_sigma2)))
-
-            g = (ctypes.c_size_t * 2)(((w + 15) // 16) * 16, ((h + 15) // 16) * 16)
-            l = (ctypes.c_size_t * 2)(16, 16)
-            if ocl.clEnqueueNDRangeKernel(queue, bh, 2, None, g, l, 0, None, None) != 0:
-                return None
-
-            ocl.clSetKernelArg(bv, 0, ctypes.sizeof(ctypes.c_void_p), ctypes.byref(ctypes.c_void_p(d_tmp)))
-            ocl.clSetKernelArg(bv, 1, ctypes.sizeof(ctypes.c_void_p), ctypes.byref(ctypes.c_void_p(d_dst)))
-            ocl.clSetKernelArg(bv, 2, 4, ctypes.byref(ctypes.c_int(w)))
-            ocl.clSetKernelArg(bv, 3, 4, ctypes.byref(ctypes.c_int(h)))
-            ocl.clSetKernelArg(bv, 4, 4, ctypes.byref(ctypes.c_int(rad)))
-            ocl.clSetKernelArg(bv, 5, 4, ctypes.byref(ctypes.c_float(inv_two_sigma2)))
-            if ocl.clEnqueueNDRangeKernel(queue, bv, 2, None, g, l, 0, None, None) != 0:
-                return None
-
-            out_ba = bytearray(byte_len)
-            out_buf = (ctypes.c_char * byte_len).from_buffer(out_ba)
-            if ocl.clEnqueueReadBuffer(queue, d_dst, 1, 0, byte_len, ctypes.addressof(out_buf), 0, None, None) != 0:
-                return None
-
-            _STATE["calls_image"] += 1
-            out_im = Image.frombytes("RGBA", (w, h), bytes(out_ba))
             if orig_mode != "RGBA":
                 out_im = out_im.convert(orig_mode)
             return out_im

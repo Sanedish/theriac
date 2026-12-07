@@ -3,7 +3,7 @@ negotiation, admin API, upload / rename hooks and the process supervisor.
 
 Never touches production: a synthetic strata-like sqlite (meta, metric, fidx, audit) and media.db live in a temp dir,
 core.connect / core.save_config / CFG["media"] are swapped in memory and restored, Cloudflare, purges, alerts and
-rules.apply are fakes, and every process / server uses the test ports 18283-18289.
+rules.apply are fakes, and every process / server uses the test ports 18283-18289 (plus STRATA_TEST_OFFSET).
 """
 import copy
 import http.server
@@ -35,7 +35,8 @@ import media_rules  # noqa: E402
 import store as mstore  # noqa: E402
 import cache as mcache  # noqa: E402
 
-P_MEDIA, P_BREAKER, P_SUP, P_EXT, P_SICK, P_PRIO = 18283, 18284, 18285, 18286, 18287, 18288
+_OFF = int(os.environ.get("STRATA_TEST_OFFSET", "0"))  # see tests/testenv.py
+P_MEDIA, P_BREAKER, P_SUP, P_EXT, P_SICK, P_PRIO = (p + _OFF for p in (18283, 18284, 18285, 18286, 18287, 18288))
 HOST = "cdn.example.test"
 TOKEN = "unit-test-admin-token"
 
@@ -872,7 +873,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(self.events[1][2]["reason"], "exited (rc=3)")
         self.assertEqual(s.status()["media"]["restarts"], 1)
         with open(os.path.join(self.tmp, "m.out"), encoding="utf-8") as f:
-            self.assertEqual(f.read().count("started by the Corium supervisor"), 2)
+            self.assertEqual(f.read().count("started by the Theriac supervisor"), 2)
         proc = c.proc
         s.stop()
         self.assertIsNotNone(proc.poll())

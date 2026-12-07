@@ -639,16 +639,6 @@ def u_of(db, sp, dim, keys, q):
     return out
 
 
-def merged_hll(db, t0, t1=None, host=None):
-    """Hourly HyperLogLogs merged (used by the public feed for hosts)."""
-    sp = Span(db, t0)
-    return sp.hll(db, host or "*")
-
-
-def lat_hist(db, t0, host=None):
-    return Span(db, t0).lat(db, host)
-
-
 def ui_hist(hist):
     """The dashboard's 11 latency buckets from the fine histogram."""
     out = [0] * len(UI_EDGES)

@@ -1,6 +1,6 @@
 """Audio player: settings drawer, pitch/speed controls, visualizer styles/behavior, color themes,
 player styles, persistence & defaults, lyrics (local tags/.lrc + admin-gated auto-fetch), and
-Corium Settings > Audio Player admin panel.
+Theriac Settings > Audio Player admin panel.
 
     python tests/audio_player_test.py
 """
@@ -225,8 +225,8 @@ db.close()
         conn_l.request("GET", "/login")
         login_html_on = conn_l.getresponse().read().decode("utf-8", "replace")
         conn_l.close()
-        check('id="coriumWatermark"' in login_html_on and "https://github.com/Sanedish/corium" in login_html_on,
-              "public /login page includes Erik Corium watermark when enabled")
+        check('id="theriacWatermark"' in login_html_on and "https://github.com/Sanedish/corium" in login_html_on,
+              "public /login page includes Erik Theriac watermark when enabled")
 
         st_br_off, res_br_off = api("POST", "/api/branding", root_tok, {"watermark": False})
         check(st_br_off == 200 and res_br_off.get("watermark") is False, "admin can disable watermark in branding", (st_br_off, res_br_off))
@@ -236,7 +236,7 @@ db.close()
         conn_l2.request("GET", "/login")
         login_html_off = conn_l2.getresponse().read().decode("utf-8", "replace")
         conn_l2.close()
-        check('id="coriumWatermark"' not in login_html_off, "public /login page omits watermark when disabled")
+        check('id="theriacWatermark"' not in login_html_off, "public /login page omits watermark when disabled")
 
         st_br_on, res_br_on = api("POST", "/api/branding", root_tok, {"watermark": True})
         check(st_br_on == 200 and res_br_on.get("watermark") is True, "admin can re-enable watermark in branding", (st_br_on, res_br_on))
@@ -502,9 +502,9 @@ rules.write_transform_config(core.mounts(refresh=True))
         html = resp.read().decode("utf-8", "replace")
         check(resp.status == 200 and 'id="settingsBtn"' in html and 'id="settingsDrawer"' in html,
               "real Caddy templates render player.html", resp.status)
-        check('id="coriumWatermark"' in html and "https://github.com/Sanedish/corium" in html
+        check('id="theriacWatermark"' in html and "https://github.com/Sanedish/corium" in html
               and "Public page watermark" in html,
-              "real Caddy player.html renders Erik Corium watermark with GitHub link & disable instructions")
+              "real Caddy player.html renders Erik Theriac watermark with GitHub link & disable instructions")
 
         m_cfg = None
         marker = '<script id="cfg" type="application/json">'
@@ -800,7 +800,7 @@ try {
   assert.equal(await ev('document.body.classList.contains("has-lyrics")'), false, 'lyrics must be off by default');
   assert.equal(await ev('document.getElementById("chkPulse").checked'), false, 'album pulse must be off by default');
   assert.equal(await ev('document.getElementById("rngBass").value'), '1.45', 'default bass boost raised to 1.45 for pronounced bass hits');
-  assert.equal(await ev('!!document.getElementById("coriumWatermark")'), true, 'Corium Erik watermark present on player page');
+  assert.equal(await ev('!!document.getElementById("theriacWatermark")'), true, 'Theriac Erik watermark present on player page');
   for (let i = 0; i < 40; i++) {
     if (await ev('document.getElementById("fmt").textContent.includes("kbps") && (document.getElementById("favicon")?.href || "").startsWith("data:image/")')) break;
     await sleep(100);
@@ -994,16 +994,17 @@ try {
     assert(await ev('document.getElementById("audio").readyState >= 2 && !document.getElementById("audio").seeking'),
       'audio becomes playable after seeking outside initial buffer');
 
-    // Verify tamper-proof ?transco=<altered>: opening ?transco=opus when expected is mp3 automatically deletes transco and redirects to ?f=opus
+    // The browser keeps the player open and restores the configured profile in the address bar.
+    const previousPage = await ev('performance.timeOrigin');
     await call('Page.navigate', { url: new URL('Artist%20-%20Song.wav?transco=opus', url).href });
+    const correctedProfile = `performance.timeOrigin !== ${previousPage}
+      && new URLSearchParams(location.search).get('transco') === 'mp3'
+      && !!document.getElementById('audio')`;
     for (let i = 0; i < 60; i++) {
-      const curHref = await ev('location.href');
-      if (curHref.includes('?f=opus')) break;
+      if (await ev(correctedProfile)) break;
       await sleep(100);
     }
-    const finalHref = await ev('location.href');
-    assert(finalHref.includes('?f=opus') && !finalHref.includes('transco='),
-      'altered ?transco=opus automatically deletes itself and redirects to ?f=opus: ' + finalHref);
+    assert(await ev(correctedProfile), 'player did not restore the configured MP3 profile: ' + await ev('location.href'));
   }
   assert.equal(errors.length, 0, 'JS runtime errors: ' + JSON.stringify(errors));
   console.log('BROWSER_OK');

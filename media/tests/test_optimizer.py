@@ -39,7 +39,8 @@ try:
 except ImportError:  # pragma: no cover
     Image = None
 
-MEDIA_PORT, SITE_PORT, ADMIN = 18290, 18291, "localhost:2097"
+_OFF = int(os.environ.get("STRATA_TEST_OFFSET", "0"))  # see tests/testenv.py
+MEDIA_PORT, SITE_PORT, ADMIN = 18290 + _OFF, 18291 + _OFF, "localhost:%d" % (2097 + _OFF)
 BROWSER, EDGE = "public, no-cache", "public, max-age=31536000"
 SHORT = "public, max-age=60"
 AVIF_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
@@ -265,7 +266,7 @@ class ThroughCaddy(Base):
             core.CFG["media"].update(enabled=True, listen="127.0.0.1:%d" % MEDIA_PORT,
                                      cache_root=os.path.join(cls.tmp, "mc").replace("\\", "/"))
             o = rules.Out()
-            media_rules.render_prologue(o)
+            o.add(2, "request_header -%s*" % rules.INTERNAL_HEADER_PREFIX)  # rules.render()'s step 0
             up = ["header_up X-Strata-Mount 1", "header_up X-Strata-Cache %s" % rules.bq(BROWSER),
                   "header_up X-Strata-Edge-Cache %s" % rules.bq(EDGE)]
             media_rules.render_media_routes(o, m, up, negotiation=mode)
@@ -495,13 +496,22 @@ class Service(Base):
             self.assertEqual(media.negotiate_format(accept), want, accept)
 
     def test_video_player_negotiates_webm(self):
-        """Redirect mode sends query-less videos from <video> players here: 302 ?_v=webm (never AVIF/WebP by Accept);
-        while no WebM exists that URL answers 302 ?_v=orig. ?nocompress keeps the original."""
+        """favor_compressed: Caddy sends query-less videos here: 302 ?transco=webm (never AVIF/WebP by Accept, no
+        Vary); while no WebM exists that URL answers 302 ?_v=orig. ?nocompress keeps the original."""
         with open(os.path.join(self.mnt, "clip.mp4"), "wb") as f:
             f.write(b"\0\0\0\x18ftypmp42" + b"\0" * 2048)
         st, h, _ = self.media_req("/clip.mp4", {"X-Strata-Negotiate": "1", "Accept": AVIF_ACCEPT})
-        self.assertEqual((st, h["location"].rsplit("?", 1)[-1]), (302, "_v=webm"))
+        self.assertEqual((st, h["location"].rsplit("?", 1)[-1]), (302, "transco=webm"))
         self.assertEqual(h["cache-control"], "private, no-store")
+        self.assertNotIn("vary", h)
+        st, h, _ = self.media_req("/clip.mp4?transco=webm")
+        self.assertEqual((st, h["location"].rsplit("?", 1)[-1]), (302, "_v=orig"))
+        st, h, _ = self.media_req("/clip.mp4?transco=mp4")          # not the configured format: sent to it
+        self.assertEqual((st, h["location"].rsplit("?", 1)[-1]), (302, "transco=webm"))
+        st, h, _ = self.media_req("/clip.mp4?transco=gif")
+        self.assertEqual(st, 400)
+        st, h, _ = self.media_req("/clip.mp4?transco=webm&nocompress=1")
+        self.assertNotEqual(st, 302)
         st, h, _ = self.media_req("/clip.mp4?_v=webm")
         self.assertEqual((st, h["location"].rsplit("?", 1)[-1]), (302, "_v=orig"))
         st, h, _ = self.media_req("/clip.mp4?nocompress=1", {"X-Strata-Negotiate": "1"})

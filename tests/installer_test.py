@@ -126,7 +126,7 @@ try:
     assert not os.path.exists(stray)
     r3 = install(["example.com", "", "", "", stray_name, stray_name, stray_name], os.path.join(root, "home3"))
     check("a new Caddyfile in the code folder is refused", r3.returncode != 0 and not os.path.exists(stray)
-          and "Corium's code folder" in r3.stdout, (r3.returncode, r3.stdout[-600:]))
+          and "Theriac's code folder" in r3.stdout, (r3.returncode, r3.stdout[-600:]))
 
     # second run: Enter everywhere keeps what is there
     r2 = install(["", "", "", "", "", "n", "", "", "", "", "y"])

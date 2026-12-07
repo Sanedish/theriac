@@ -1,4 +1,4 @@
-"""Which Corium instance this process serves.
+"""Which Theriac instance this process serves.
 
 One code folder (this one) runs several sites. Everything a site owns lives in its *instance home*:
 
@@ -6,12 +6,12 @@ One code folder (this one) runs several sites. Everything a site owns lives in i
     <home>/data/.env                   every secret (API keys, tokens, hashes), locked to this account
     <home>/data/                       strata.db, media.db, thumbnails, transform cache, process logs
     <home>/generated/cdn.caddy         the rendered CDN site its Caddyfile imports
-    <home>/transform/transform.json    written by rules.py for Corium Transform
-    <home>/telemetry/telemetry.json    feed token + listen address of Corium Telemetry
-    <home>/media/media.json            written by media_rules.py for Corium Media
+    <home>/transform/transform.json    written by rules.py for Theriac Transform
+    <home>/telemetry/telemetry.json    feed token + listen address of Theriac Telemetry
+    <home>/media/media.json            written by media_rules.py for Theriac Media
 
 The home is chosen by `--home <dir>` on the command line or the STRATA_HOME environment variable (the first one
-wins), else this code folder itself. It is exported to STRATA_HOME so the processes Corium starts (media.py,
+wins), else this code folder itself. It is exported to STRATA_HOME so the processes Theriac starts (media.py,
 worker.py) serve the same instance.
 """
 import json
@@ -19,6 +19,8 @@ import os
 import re
 import socket
 import sys
+import threading
+import time
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -107,16 +109,76 @@ class ExclusiveHTTPServer(ThreadingHTTPServer):
     it only lets a restart rebind over TIME_WAIT."""
     daemon_threads = True
     allow_reuse_address = os.name != "nt"
+    # Every connection gets a thread of its own. Without a socket timeout an idle or trickling client pins that
+    # thread for good (a handler that sets its own `timeout` still wins: StreamRequestHandler.setup applies it), and
+    # past max_threads the accept loop waits for a free slot instead of spawning more: the backlog absorbs a burst.
+    request_timeout = 60
+    max_threads = 256
+
+    def __init__(self, *a, **kw):
+        self._slots = threading.BoundedSemaphore(self.max_threads)
+        super().__init__(*a, **kw)
 
     def server_bind(self):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def get_request(self):
+        conn, addr = super().get_request()
+        conn.settimeout(self.request_timeout)
+        return conn, addr
+
+    def process_request(self, request, client_address):
+        self._slots.acquire()
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
+class TTLCache:
+    """Answers of a slow upstream (the feed, the statistics builder), kept `ttl` seconds per key. One caller per
+    key computes while the others for that key wait and share its answer; other keys never wait on it. A failure
+    is remembered for fail_ttl seconds, so an upstream that is down costs one attempt per few seconds instead of one
+    per request; with stale=True the last good answer is served meanwhile."""
+
+    def __init__(self, fail_ttl=5):
+        self.fail_ttl = fail_ttl
+        self.lock = threading.Lock()
+        self.locks, self.v, self.err = {}, {}, {}
+
+    def get(self, key, ttl, fn, stale=False):
+        with self.lock:
+            key_lock = self.locks.setdefault(key, threading.Lock())
+        with key_lock:
+            hit, err = self.v.get(key), self.err.get(key)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1]
+            if not (err and time.time() - err[0] < self.fail_ttl):
+                try:
+                    val = fn()
+                except Exception as e:
+                    err = self.err[key] = (time.time(), e)
+                else:
+                    self.err.pop(key, None)
+                    self.v[key] = (time.time(), val)
+                    return val
+            if stale and hit:
+                return hit[1]
+            raise err[1]
+
 
 # ---------------------------------------------------------------- secrets: <home>/data/.env
 
-# Every secret of an instance lives in <home>/data/.env, never in strata.json or the JSON files Corium writes for its
+# Every secret of an instance lives in <home>/data/.env, never in strata.json or the JSON files Theriac writes for its
 # helper processes. Highest source first: the process environment (set on the machine) > data/.env > a leftover in
 # strata.json (moved into data/.env on the next start). Config path -> variable name; JSON ones hold lists.
 SECRETS = {

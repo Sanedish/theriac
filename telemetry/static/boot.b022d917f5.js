@@ -7,6 +7,8 @@
    open flag (S.palette), which reset the theme to Slate on every load until the synced preferences arrived. */
 (() => {
   const r = document.documentElement;
+  // Settings › Appearance › Always skip pre-loading: the dashboard shows at once instead of waiting behind the logo
+  try { if (localStorage.getItem('strata:skipPreload') === 'true') r.classList.remove('booting'); } catch { /* storage blocked */ }
   const published = r.hasAttribute('data-appearance') ? JSON.parse(r.dataset.appearance) : null;
   const get = (k, d) => {
     if (published) return published[k] ?? d;
@@ -96,6 +98,7 @@
     r.dataset.radius = String(p('radius', 1));
     r.dataset.font = p('font', 'archivo');
     r.dataset.attn = p('dca', true) === false ? 'off' : 'on'; // Dynamic Component Attention
+    r.dataset.logo = p('lookLogo', 'ink') === 'accent' ? 'accent' : 'ink'; // the loading logo's colour (motion.css)
   }
   window.StrataTheme = { apply, get, ensureModernCss };
   apply(get);

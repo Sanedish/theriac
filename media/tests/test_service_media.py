@@ -1,6 +1,6 @@
 """media.py over real HTTP: variants (accel / hit / not beneficial / deferred / breaker bypass), redirect negotiation,
 the /_scan gate matrix, the throttled lane, /_gate, ?ver= Range, explicit ?w= transforms, webm redirects, the admin
-breaker switch and the cache-header rules. In-process server on a free port in 18183-18189 with a temp media.json,
+breaker switch and the cache-header rules. In-process server on a free port in 18183-18189 (plus STRATA_TEST_OFFSET) with a temp media.json,
 media.db, cache and mount; a fake monitor keeps the breaker independent of this (busy) production box."""
 import copy
 import gc
@@ -38,7 +38,8 @@ try:
 except ImportError:  # pragma: no cover
     Image = None
 
-PORTS = range(18183, 18190)
+_OFF = int(os.environ.get("STRATA_TEST_OFFSET", "0"))  # see tests/testenv.py
+PORTS = range(18183 + _OFF, 18190 + _OFF)
 BROWSER = "public, no-cache"
 EDGE = "public, max-age=31536000"
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -57,7 +58,7 @@ def free_port():
             continue
         finally:
             s.close()
-    raise unittest.SkipTest("no free test port in 18183-18189")
+    raise unittest.SkipTest("no free test port in %d-%d" % (PORTS[0], PORTS[-1]))
 
 
 def merge(base, over):

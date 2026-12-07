@@ -1,30 +1,29 @@
-# Corium
+# Theriac
 
-Corium is a self-hosted origin for files, media and web services behind Cloudflare. It drives a Caddy server through
+Theriac is a self-hosted origin for files, media and web services behind Cloudflare. It drives a Caddy server through
 generated, validated configuration, reads Caddy's access log into its own statistics, and runs the parts Caddy does not
 have: an access-rule engine, a media pipeline, automatic bans synced to Cloudflare's edge, accounts with mandatory
 two-factor sign-in, and a dashboard to operate all of it.
 
-[![Latest release](https://img.shields.io/github/v/release/Sanedish/corium?label=release)](https://github.com/Sanedish/corium/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/Sanedish/theriac?label=release)](https://github.com/Sanedish/theriac/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Windows | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)
 
 ![The Summary page: live vital tiles, seven-day origin traffic chart, top files, Cloudflare edge locations, and Caddy, tunnel, storage and host health](docs/images/overview.png)
 
-[Overview](#overview) · [Features](#features) · [Install](#install) · [Upgrade](#upgrading) · [Architecture](#architecture) · [Configuration](#configuration) · [Corium Pulse](#corium-pulse) · [Development](#development) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+[Overview](#overview) · [Features](#features) · [Install](#install) · [Upgrade](#upgrading) · [Architecture](#architecture) · [Configuration](#configuration) · [Theriac Pulse](#theriac-pulse) · [Development](#development) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 > [!NOTE]
-> Corium was called **Strata** until v0.5.0. File names, `STRATA_*` variables, cookies and service names on disk still
-> use `Strata`, so existing installations upgrade in place. See [docs/RENAMING.md](docs/RENAMING.md).
-> Due to a major naming conflict related to a malware-delivery-toolkit that I don't wish to be associated with, Corium will undergo a
-> final name change to "Hadrian" in the next release.
+> Theriac was previously called **Corium**, and **Strata** before v0.5.0. Installation identifiers such as file names,
+> `STRATA_*` variables, cookies and service names still use `Strata` so existing installations can upgrade in place.
+> See [upgrade compatibility](docs/RENAMING.md).
 
 ## Overview
 
 A typical installation is one machine on a home or office network: folders on local or network drives, a few
 services on the LAN, and a Cloudflare zone in front. Visitors reach Caddy through a Cloudflare Tunnel, so the machine
-needs no open inbound port. Corium sits beside Caddy and `cloudflared`:
+needs no open inbound port. Theriac sits beside Caddy and `cloudflared`:
 
 - It renders the Caddy site configuration from drives and access rules stored in SQLite, runs `caddy validate` on
   the result, and reloads Caddy only if validation passes. Every applied revision is kept and can be restored.
@@ -47,7 +46,7 @@ turn a folder into a gallery or an audio library, force downloads, redirect, or 
 with a reason shown on the error page. Several folder drives can share a hostname and prefix; the first one in drive
 order that has the requested path serves it, and the URL tester shows which drive answers.
 
-Corium can precompress static files with Brotli so Caddy serves the `.br` variant directly, and it serves LAN
+Theriac can precompress static files with Brotli so Caddy serves the `.br` variant directly, and it serves LAN
 services at public paths behind its own sign-in gateway (`gate.py`).
 
 ### Media pipeline
@@ -84,10 +83,10 @@ listing reaches the page.
 | --- | --- | --- |
 | ![The 404 page: Not Found, the requested URL and a link to the home page](docs/images/error-404.png) | ![The 403 page: Forbidden](docs/images/error-403.png) | ![The 502 page: Bad Gateway](docs/images/error-502.png) |
 
-Corium bundles single-file 403, 404 and 502 pages (`static/errors/`) that follow the visitor's light or dark setting
+Theriac bundles single-file 403, 404 and 502 pages (`static/errors/`) that follow the visitor's light or dark setting
 and take their colours from five CSS variables (`--bg`, `--text`, `--dim`, `--line`, `--accent`). Under **Site › Serving › Site › Error pages** you choose the drive and paths for 403, 404,
 500, 502, 503, 504 and maintenance responses, with fallback paths. Error pages are served as plain files, never as
-Caddy templates: the reason for a block or maintenance, the Corium version and the Cloudflare Ray ID reach the page in
+Caddy templates: the reason for a block or maintenance, the Theriac version and the Cloudflare Ray ID reach the page in
 its `Server-Timing` header.
 
 ![Six link-preview cards: a code file as a repository card, a zip as a terminal listing, a PDF as a document cover, a program with hazard stripes and its SHA-256, a gallery folder of pictures, and a font file with its type and size](docs/images/previews.jpg)
@@ -128,7 +127,7 @@ held files never get one. Customize or disable them per file under **Files › I
   loopback, private ranges or an explicitly configured HTTPS dashboard origin.
 - **Secrets** (API tokens, mail credentials, webhook URLs, password hashes, signing keys) live in `data/.env`, written
   atomically and readable only by SYSTEM and Administrators on Windows or with mode `0600` on Linux.
-- **Bot protection** with [Anubis](https://anubis.techaro.lol) is optional and off by default. Corium downloads Anubis
+- **Bot protection** with [Anubis](https://anubis.techaro.lol) is optional and off by default. Theriac downloads Anubis
   1.28.2 (checked against its SHA-256), writes its key and policy, registers the service and routes browser
   navigations through its proof-of-work challenge.
 
@@ -146,14 +145,14 @@ Security reports are handled as described in [SECURITY.md](SECURITY.md).
   reach them. See [docs/automation-and-design.md](docs/automation-and-design.md).
 - Backups of settings and database without secrets or sign-in state, dependency inventory with on-demand OSV checks,
   and file integrity comparison against a local baseline. See [docs/administration.md](docs/administration.md).
-- An optional public statistics page, **Corium Telemetry**, publishes redacted traffic aggregates from a loopback feed.
+- An optional public statistics page, **Theriac Telemetry**, publishes redacted traffic aggregates from a loopback feed.
   See [telemetry/site/README.md](telemetry/site/README.md).
 
 <p align="center"><img src="docs/images/mobile.png" alt="The Summary page on a phone" width="320"></p>
 
 ## Install
 
-Corium needs [Python 3.10 or newer](https://www.python.org/downloads/), [Caddy](https://caddyserver.com) 2 (developed
+Theriac needs [Python 3.10 or newer](https://www.python.org/downloads/), [Caddy](https://caddyserver.com) 2 (developed
 and tested with 2.11.9) and, for public access, [cloudflared](https://github.com/cloudflare/cloudflared) with a
 Cloudflare zone.
 
@@ -162,7 +161,7 @@ To look around first, run the [demo](#try-the-demo): it needs none of these exce
 ### Windows
 
 Install Python from python.org (the Microsoft Store build cannot run as a service), put the repository in a folder
-such as `C:\Corium`, and run the installer from there:
+such as `C:\Theriac`, and run the installer from there:
 
 ```powershell
 python setup.py --plan   # preview every change, apply nothing
@@ -201,15 +200,15 @@ The installer registers a systemd unit. For tunnel restarts from the dashboard, 
 `{"kind": "service", "name": "cloudflared"}`.
 
 > [!NOTE]
-> Corium is developed and run on Windows. The Linux code paths (systemd service, file handling) pass the test suite
+> Theriac is developed and run on Windows. The Linux code paths (systemd service, file handling) pass the test suite
 > but have not been used in production. Reports from Linux installations are welcome; see
 > [CONTRIBUTING.md](CONTRIBUTING.md#windows-first-linux-welcome).
 
 ### Mail and sign-in codes
 
 Accounts other than the owner sign in with e-mailed codes, so configure mail under **Security › Alerts › Delivery**:
-any SMTP server (465 with TLS, 587 with STARTTLS, or a LAN relay) or Resend. The owner's second factor and mail can
-also be set from the command line; restart Corium afterwards.
+any SMTP server (465 with TLS, 587 with STARTTLS, or a relay on this computer without TLS) or Resend. The owner's
+second factor and mail can also be set from the command line; restart Theriac afterwards.
 
 ```text
 python auth.py --totp                    set up the authenticator app
@@ -231,7 +230,7 @@ python auth.py --email <owner address>
 2. Replace the code, keeping `vendor/` and any instance homes inside the folder.
 3. Run `python setup.py --plan --home <instance-folder>`, then `python setup.py`: it updates the packages in
    `vendor/` to the versions `requirements.txt` requires, including security updates.
-4. Restart the Corium services and reload open dashboard tabs.
+4. Restart the Theriac services and reload open dashboard tabs.
 
 [docs/administration.md](docs/administration.md) covers integrity checks and recovery.
 
@@ -244,7 +243,7 @@ flowchart LR
     CFD --> C[Caddy :8080]
     C -->|files| D[(Storage drives)]
     C -->|image, video, previews| T[Transform :8083<br/>Media :8084]
-    C -->|access log| S[Corium :8090]
+    C -->|access log| S[Theriac :8090]
     S -->|renders, validates, reloads| C
     S -->|DNS, purges, blocklist| CF
     A[Operator on the LAN<br/>or HTTPS proxy] --> S
@@ -258,7 +257,7 @@ Caddy is the only public listener.
 | `8090` | `strata.py` | Dashboard and API (loopback only) |
 | `8091` | Caddy | Optional LAN listener in front of the dashboard |
 | `8080` | Caddy | Public site, the target of `cloudflared` |
-| `8081` | `strata.py` | Redacted feed for Corium Telemetry (loopback, bearer token) |
+| `8081` | `strata.py` | Redacted feed for Theriac Telemetry (loopback, bearer token) |
 | `8082` | `telemetry/telemetry.py` | Optional public statistics page |
 | `8083` | `transform/transform.py` | Image resizing, file versions, signed links, link previews |
 | `8084` | `media/media.py` | Optional media pipeline: image formats, video and audio segments, upload scanning |
@@ -274,7 +273,7 @@ in `<home>/data/` and the generated Caddy configuration in `<home>/generated/cdn
 imports:
 
 ```caddyfile
-import C:/Corium/generated/cdn.caddy
+import C:/Theriac/generated/cdn.caddy
 ```
 
 <details>
@@ -294,23 +293,23 @@ import C:/Corium/generated/cdn.caddy
 | `retention_days`, `raw_retention_days` | Rollup and raw request retention (400 and 30 days) |
 | `upload_max_bytes` | Largest upload (20 GB) |
 | `log_queries` | Keep query strings in the request log (`true`) |
-| `usage.*` | Corium Pulse consent and collector endpoint |
+| `usage.*` | Theriac Pulse consent and collector endpoint |
 | `anubis.*` | Optional bot protection |
 
 </details>
 
 Secrets are never stored in `strata.json`. They are kept in `<home>/data/.env` (the list is `SECRETS` in
-[instance.py](instance.py)), and environment variables set on the host take precedence over the file. Corium moves
+[instance.py](instance.py)), and environment variables set on the host take precedence over the file. Theriac moves
 secrets it finds in older `strata.json` files into `data/.env`, and keeps `data/` out of backups and the code editor.
 
-## Corium Pulse
+## Theriac Pulse
 
-Corium Pulse is Corium's opt-in usage reporting. It is off until the owner agrees, either in the installer or in the
-dashboard, and `DO_NOT_TRACK=1` or `CORIUM_NO_USAGE=1` keeps it off. When on, it sends one report a day: versions,
+Theriac Pulse is Theriac's opt-in usage reporting. It is off until the owner agrees, either in the installer or in the
+dashboard, and `DO_NOT_TRACK=1` or `THERIAC_NO_USAGE=1` keeps it off. When on, it sends one report a day: versions,
 platform, bucketed hardware sizes, which features are enabled, and rounded storage and traffic totals. Reports
 contain no addresses, hostnames, paths, file names, account details or log lines. The owner can preview the exact
 report, see what was last delivered, switch reporting off, or delete everything submitted under **Health › System ›
-Corium Pulse**.
+Theriac Pulse**.
 
 [docs/USAGE-STATISTICS.md](docs/USAGE-STATISTICS.md) lists every field, the transport, the collector's retention and
 what you can and cannot verify.
@@ -357,12 +356,12 @@ compress.py        Brotli precompression
 gate.py            Sign-in gateway for proxied services
 anubis.py          Optional Anubis integration
 backup.py          Backup and restore
-usage.py           Corium Pulse (opt-in usage statistics)
+usage.py           Theriac Pulse (opt-in usage statistics)
 setup.py           Installer and service manager
 static/            Dashboard (plain JavaScript and CSS)
 media/             Media pipeline (see media/DESIGN.md)
 transform/         Image resizing, signed links and link-preview cards
-telemetry/         Corium Telemetry, the optional public statistics page
+telemetry/         Theriac Telemetry, the optional public statistics page
 ```
 
 </details>
@@ -372,21 +371,21 @@ telemetry/         Corium Telemetry, the optional public statistics page
 | Document | Contents |
 | --- | --- |
 | [CHANGELOG.md](CHANGELOG.md) | Changes and upgrade notes per release |
-| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities, supported versions, running Corium safely |
+| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities, supported versions, running Theriac safely |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, code conventions, forks and naming |
 | [docs/administration.md](docs/administration.md) | Setup planning, integrity checks, updates and recovery |
 | [docs/automation-and-design.md](docs/automation-and-design.md) | Alert delivery, automations and the page builder |
-| [docs/USAGE-STATISTICS.md](docs/USAGE-STATISTICS.md) | Corium Pulse: what is reported and how to control it |
+| [docs/USAGE-STATISTICS.md](docs/USAGE-STATISTICS.md) | Theriac Pulse: what is reported and how to control it |
 | [docs/RENAMING.md](docs/RENAMING.md) | Names that still say Strata, and why |
 | [media/DESIGN.md](media/DESIGN.md) | Media pipeline design |
 | [docs/route-index.md](docs/route-index.md) | HTTP routes and the capability each one needs |
 
-Questions and bug reports go to [Issues](https://github.com/Sanedish/corium/issues); vulnerabilities go through
+Questions and bug reports go to [Issues](https://github.com/Sanedish/theriac/issues); vulnerabilities go through
 [SECURITY.md](SECURITY.md).
 
 ## License
 
-Corium is released under the [MIT License](LICENSE). Read [forks and the name](CONTRIBUTING.md#forks-and-the-name-strata)
+Theriac is released under the [MIT License](LICENSE). Read [forks and the name](CONTRIBUTING.md#forks-and-the-name-strata)
 before distributing a modified build. Optional bot protection downloads [Anubis](https://github.com/TecharoHQ/anubis)
 (MIT, licence in [third_party/anubis/LICENSE](third_party/anubis/LICENSE)). CodeMirror 5.65.21 and Lucide icons keep
 their licences under `static/vendor/`; other credits are listed in the dashboard under **Settings › About**. How AI

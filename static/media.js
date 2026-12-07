@@ -1,5 +1,5 @@
 'use strict';
-/* Corium Media: admin view of the edge-processing pipeline (media/DESIGN.md 13.2). Health of the hot path (media.py)
+/* Theriac Media: admin view of the edge-processing pipeline (media/DESIGN.md 13.2). Health of the hot path (media.py)
    and the background worker, the circuit breaker with its maintenance switch, CPU / encode slots / variant cache,
    format negotiation (configured vs effective, Cloudflare edge rules), tool availability, what the scan gate holds
    back (release / keep held / rescan, audited), jobs, the event log, capacity advice ("tell me when it bottlenecks"),
@@ -262,7 +262,7 @@
   }
   function friendly(e) {
     const m = String((e && e.message) || e || 'error');
-    if (NOT_HOOKED.test(m)) return 'The media API isn’t reachable: this Corium doesn’t serve /api/media/ yet.';
+    if (NOT_HOOKED.test(m)) return 'The media API isn’t reachable: this Theriac doesn’t serve /api/media/ yet.';
     return m;
   }
   // A status of a switched-off pipeline: {"enabled": false, ...} (HOOKS-ui.md), or the same said another way.
@@ -404,7 +404,8 @@
       video_enabled: v.enabled === false ? '0' : '1', video_codec: v.codec || 'av1',
       video_encoder: v.encoder || 'cpu', video_preset_h264: v.preset_h264 || 'medium',
       video_nvenc_preset: v.nvenc_preset || 'p5', video_gpu: v.gpu || 'auto',
-      video_gpu_decode: v.gpu_decode === false ? '0' : '1',
+      video_gpu_decode: v.gpu_decode === false ? '0' : '1', video_audio_fix: v.audio_fix ? '1' : '0',
+      video_favor_compressed: v.favor_compressed === false ? '0' : '1',
       image_prewarm_uploads: img.prewarm_uploads ? '1' : '0' };
     for (const [key] of VIDEO_NUMBERS) {
       const raw = num(key === 'max_gb' ? v.max_bytes : key === 'cache_gb' ? c.cache_max_gb : v[key]);
@@ -862,7 +863,7 @@
     }).join('');
     const noAv1 = g.devices.some((d) => d.ok) && g.devices.every((d) => !d.ok || !d.avif_ok);
     const tip = noAv1 && g.preferWebp
-      ? '<p class="small dim mx-0 mt-10 mb-0">This GPU lacks hardware AV1/AVIF silicon: while GPU compute is active, Corium prefers WebP for images and hardware H.264 MP4 for videos to avoid heavy CPU encoding. Lower <b>Image encoder threads</b> if CPU stays busy.</p>'
+      ? '<p class="small dim mx-0 mt-10 mb-0">This GPU lacks hardware AV1/AVIF silicon: while GPU compute is active, Theriac prefers WebP for images and hardware H.264 MP4 for videos to avoid heavy CPU encoding. Lower <b>Image encoder threads</b> if CPU stays busy.</p>'
       : '';
     return rows + tip + (g.ffmpeg ? `<p class="small dim mx-0 mt-10 mb-0 ell" title="${esc(g.ffmpeg)}">Driven by ${esc(g.ffmpeg)}</p>` : '');
   }
@@ -897,7 +898,7 @@
 
   const ENCODER_HELP = {
     cpu: 'Software encoding: predictable, works everywhere, uses the CPU cap below.',
-    auto: 'Encodes on a working GPU when there is one. If the GPU lacks hardware AV1/AVIF, Corium prefers WebP images and hardware H.264 MP4 instead of CPU AVIF/WebM.',
+    auto: 'Encodes on a working GPU when there is one. If the GPU lacks hardware AV1/AVIF, Theriac prefers WebP images and hardware H.264 MP4 instead of CPU AVIF/WebM.',
     gpu: 'Only this GPU type encodes (MP4 H.264 or hardware AV1/VP9; prefers WebP/MP4 when GPU lacks AV1/AVIF).',
   };
   function encoderChoices(val) { // CPU, Auto, plus every GPU type found on this server (and the one configured)
@@ -975,7 +976,7 @@
       row(['image_prewarm_uploads'], 'Prewarm uploads', 'Encode new images when they arrive, before the first viewer.', sw('image_prewarm_uploads'));
     const scanning = row(['hold_threshold'], 'Hold threshold', THRESHOLD_HELP[val('hold_threshold')] || 'Minimum finding severity that holds a file back.', seg('hold_threshold', THRESHOLDS)) +
       row(['gate_legacy'], 'Serve older files before their first scan', leg === '0'
-        ? 'Off: older files answer 503 until scanned. Safest, but old links fail for a while.' : 'On: files from before Corium Media stay online until their first scan.', sw('gate_legacy'));
+        ? 'Off: older files answer 503 until scanned. Safest, but old links fail for a while.' : 'On: files from before Theriac Media stay online until their first scan.', sw('gate_legacy'));
     const imgQuality = nums(IMAGE_NUMBERS, true, ['avif_quality_lossy', 'avif_quality_lossless', 'avif_alpha_quality', 'webp_quality', 'jpeg_quality', 'min_saving']);
     const imgSpeed = nums(IMAGE_NUMBERS, true, ['speed_sync', 'speed_bg', 'sync_budget_s', 'min_bytes', 'threads', 'prewarm_popular']);
 
@@ -986,7 +987,11 @@
       : 'Off: every video is served as uploaded.', sw('video_enabled')) + (!videoOn ? '' :
       row(['video_strategy'], 'Video processing', 'On-demand playback uses ?video=play on the video URL.', seg('video_strategy', VIDEO_STRATEGIES)) +
       (segmented ? nums(VIDEO_NUMBERS, false, Object.keys(SEGMENT_DEFAULTS)) :
-        row(['video_format'], 'Output format', VIDEO_HELP[fmtV][0][1], seg('video_format', VIDEO_FORMATS))));
+        row(['video_format'], 'Output format', VIDEO_HELP[fmtV][0][1], seg('video_format', VIDEO_FORMATS)) +
+        row(['video_favor_compressed'], 'Always favor compressed', val('video_favor_compressed') === '0'
+          ? 'Off: video links serve the file as uploaded; ?transco=' + fmtV + ' still gets the compressed version.'
+          : 'Plain video links forward to ?transco=' + fmtV + ', the compressed version, once it exists. ?nocompress, ?raw=1 or ?dl=1 get the original.',
+          sw('video_favor_compressed'))));
     const hardware = !videoOn ? '' : (
       row(['video_encoder'], 'Encoder', ENCODER_HELP[enc] || ENCODER_HELP.gpu, seg('video_encoder', encoderChoices(val))) +
       gpuRow +
@@ -1003,7 +1008,10 @@
         seg('video_nvenc_preset', [['p3', 'p3'], ['p5', 'p5'], ['p7', 'p7']])) + nums(VIDEO_NUMBERS, false, ['nvenc_cq']) : '') +
         (softH264 ? row(['video_preset_h264'], gpuEnc ? 'Software H.264 preset' : 'H.264 preset', (gpuEnc ? 'Used when no GPU is free. ' : '') + 'Slower presets generally make smaller files.',
           seg('video_preset_h264', [['fast', 'Fast'], ['medium', 'Medium'], ['slow', 'Slow'], ['slower', 'Slower']])) + nums(VIDEO_NUMBERS, false, ['crf_h264']) : '')) +
-      nums(VIDEO_NUMBERS, false, ['audio_kbps']);
+      nums(VIDEO_NUMBERS, false, ['audio_kbps']) +
+      row(['video_audio_fix'], 'Fix unplayable audio', val('video_audio_fix') === '1'
+        ? 'Videos whose audio browsers cannot play (ALAC, PCM, AC-3, DTS …) always get a converted copy. When the video itself needs no encode, it is copied as it is and only the audio is converted.'
+        : 'Off: a video with such audio can stay as uploaded and then plays without sound in browsers.', sw('video_audio_fix'));
     const vLimits = !videoOn ? '' : nums(VIDEO_NUMBERS, false, ['threads', 'cpu_pct'].concat(gpuEnc ? ['gpu_jobs'] : [], ['max_seconds', 'max_gb', 'min_saving', 'timeout_factor']));
 
     const n = Object.keys(d).length;
@@ -1020,9 +1028,9 @@
       !q && segmented ? panel('film', 'Segment cache coverage', 'recent video renditions', videoCoverage(), 'span2') : '',
     ].join('');
     const bar = n ? `<div class="md-savebar span2" role="group" aria-label="Unsaved settings"><span class="h800">${n} unsaved change${n === 1 ? '' : 's'}</span>
-      <span class="small dim">${inactive ? 'Saved now, used once Corium Media is enabled.' : 'Applied to strata.json and Caddy together.'}</span><div class="grow"></div>
+      <span class="small dim">${inactive ? 'Saved now, used once Theriac Media is enabled.' : 'Applied to strata.json and Caddy together.'}</span><div class="grow"></div>
       <button class="btn btn-secondary" data-act="mdDiscard"${disabled}>Discard</button><button class="btn btn-primary" data-act="mdSave"${disabled}>${icon('save', 'sm')}${inactive ? 'Save' : 'Save & apply'}</button></div>` : '';
-    const off = inactive && !q ? `<div class="md-inactive span2">${icon('info', 'sm')}<span>Corium Media is off. These settings are saved now and take effect once
+    const off = inactive && !q ? `<div class="md-inactive span2">${icon('info', 'sm')}<span>Theriac Media is off. These settings are saved now and take effect once
       <code>media.enabled</code> is true in <code>strata.json</code>.</span></div>` : '';
     return `<div class="settings md-settings" data-scroll="md-set">${off}${body ||
       `<section class="panel span2"><div class="empty">No setting matches “${esc(S.md.setQ)}”.</div></section>`}${bar}</div>`;
@@ -1154,7 +1162,7 @@
     const btn = `<button class="pill" data-act="mdPolicy" ${D.md.policyBusy ? 'disabled' : ''}>${D.md.policyBusy ? 'Checking…' : P ? 'Refresh' : 'Check now'}</button>`;
     let body, noteTxt = 'what the file policy refuses, from the index';
     if (!P) body = loading(D.md.policyBusy ? 'Running media policy check across file index' : 'Awaiting policy evaluation', { source: 'media policy engine', detail: D.md.policyBusy ? 'Comparing indexed media assets against moderation & transcoding rules' : 'Policy results have not been computed yet' });
-    else if (P.err && SWITCHED_OFF.test(P.err)) body = '<div class="small dim">No preview while Corium Media is off.</div>';
+    else if (P.err && SWITCHED_OFF.test(P.err)) body = '<div class="small dim">No preview while Theriac Media is off.</div>';
     else if (P.err) body = `<div class="small hot">${esc(P.err)}</div>`;
     else {
       const I = policyInfo(P.data);
@@ -1185,11 +1193,11 @@
     const why = disabled ? txt(first(s.reason, s.message, D.md.offMsg) ?? '', 300) : '';
     const tools = disabled ? toolRows() : '';
     const lead = disabled
-      ? `<p>Corium Media is off: <code>media.enabled</code> is <code>false</code> in <code>strata.json</code>. Caddy serves every file as before.</p>${why && !SWITCHED_OFF.test(why) ? `<p class="dim">${esc(why)}</p>` : ''}`
-      : `<p>This Corium doesn’t serve <code>/api/media/*</code> yet. Serving is unchanged.</p>`;
+      ? `<p>Theriac Media is off: <code>media.enabled</code> is <code>false</code> in <code>strata.json</code>. Caddy serves every file as before.</p>${why && !SWITCHED_OFF.test(why) ? `<p class="dim">${esc(why)}</p>` : ''}`
+      : `<p>This Theriac doesn’t serve <code>/api/media/*</code> yet. Serving is unchanged.</p>`;
     return `<div class="md-off ctab" data-scroll="md-off"><div class="setup">
-      <div class="cap">Corium Media</div><h5>Not deployed</h5>${lead}
-      ${disabled ? '<p>You can choose the media settings now (Settings tab). They are saved but inactive until Corium Media is enabled.</p>' : ''}
+      <div class="cap">Theriac Media</div><h5>Not deployed</h5>${lead}
+      ${disabled ? '<p>You can choose the media settings now (Settings tab). They are saved but inactive until Theriac Media is enabled.</p>' : ''}
     </div><div class="setup">
       <p>When enabled, this page shows media health, savings and any files held back.</p>
       ${disabled ? '<p>To activate the pipeline, set <code>media.enabled = true</code> in your instance’s <code>strata.json</code>. Review scanning and tool availability before activation.</p>' : ''}
@@ -1206,7 +1214,7 @@
       if (page === 'settings' && (D.md.deploy === 'disabled' || D.md.st)) return `<div class="col-fill" data-panel-state="media:settings">${tabRow('settings')}${settingsPage()}</div>`;
       if (D.md.deploy) return `<div class="col-fill">${D.md.deploy === 'disabled' ? tabRow('overview') : ''}${offView()}</div>`;
       if (!D.md.st) {
-        if (!D.md.err) return loading('Querying Corium Media bridge API', { source: 'media bridge service', detail: 'Checking media worker health, active queues, holds and library stats' });
+        if (!D.md.err) return loading('Querying Theriac Media bridge API', { source: 'media bridge service', detail: 'Checking media worker health, active queues, holds and library stats' });
         return `<div class="setup"><h5 class="hot">Media status unavailable</h5><p>${esc(D.md.err)}</p>
           <p>The media service may still be starting. Try again in a moment.</p>
           <button class="btn btn-secondary" data-act="mdRefresh">Retry now</button></div>`;
@@ -1343,7 +1351,7 @@
         video_format: VIDEO_FORMATS, video_strategy: VIDEO_STRATEGIES, video_enabled: [['1'], ['0']],
         video_encoder: [['cpu'], ['auto']].concat(GPU_BACKENDS), video_gpu: v === 'auto' || GPU_ID.test(v) ? [[v]] : [],
         video_codec: [['av1'], ['vp9']], video_preset_h264: [['fast'], ['medium'], ['slow'], ['slower']],
-        video_nvenc_preset: [['p3'], ['p5'], ['p7']], video_gpu_decode: [['1'], ['0']], image_prewarm_uploads: [['0'], ['1']] }[k];
+        video_nvenc_preset: [['p3'], ['p5'], ['p7']], video_gpu_decode: [['1'], ['0']], video_audio_fix: [['0'], ['1']], video_favor_compressed: [['1'], ['0']], image_prewarm_uploads: [['0'], ['1']] }[k];
       if (!allowed || !allowed.some((a) => a[0] === v)) return;
       if (String(settingsNow()[k]) === v) delete S.md.draft[k]; else S.md.draft[k] = v;
       render(true);
@@ -1390,7 +1398,7 @@
           continue;
         }
         body.video ||= {};
-        body.video[field] = field === 'enabled' || field === 'gpu_decode' ? raw === '1' :
+        body.video[field] = ['enabled', 'gpu_decode', 'audio_fix', 'favor_compressed'].includes(field) ? raw === '1' :
           field === 'max_gb' ? Math.round(Number(raw) * 1024 ** 3) :
           field === 'min_saving' ? Number(raw) / 100 :
           VIDEO_NUMBERS.some(([n]) => n === field) ? Number(raw) : raw;
@@ -1408,7 +1416,7 @@
       const inactive = D.md.deploy === 'disabled';
       const ok = await ask({ kicker: 'Media settings', title: inactive ? 'Save compression settings?' : 'Save and apply?',
         ok: inactive ? 'Save settings' : 'Save & apply', danger: warn.length > 0,
-        text: lines.join(' · ') + (inactive ? '. These settings remain inactive until Corium Media is enabled.'
+        text: lines.join(' · ') + (inactive ? '. These settings remain inactive until Theriac Media is enabled.'
           : '. Caddy checks the new config before using it.') +
           (warn.length ? ' Note: ' + warn.join('; ') + '.' : '') });
       if (!ok) return;

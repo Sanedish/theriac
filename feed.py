@@ -1,4 +1,4 @@
-"""Redacted statistics feed for Corium Telemetry - served on feed_listen (loopback only), behind a bearer token.
+"""Redacted statistics feed for Theriac Telemetry - served on feed_listen (loopback only), behind a bearer token.
 
 The feed is *built* from aggregate SQL, it is never a filtered copy of raw rows:
   * no query here selects ip, ua, ref, or a full path - so none of them can leak by omission
@@ -6,7 +6,7 @@ The feed is *built* from aggregate SQL, it is never a filtered copy of raw rows:
     category, threat category) or passes a strict pattern (single folder name, 3-letter edge code)
   * countries, edge locations and folders are only named when >= k distinct visitors were seen
   * requests from the LAN / direct to Caddy and to hosts outside `public.hosts` are not counted at all
-Corium Telemetry then re-validates everything it receives against its own schema (defence in depth).
+Theriac Telemetry then re-validates everything it receives against its own schema (defence in depth).
 """
 import collections
 import hmac
@@ -389,7 +389,7 @@ TELEMETRY_CONFIG = os.path.join(core.HOME, "telemetry", "telemetry.json")
 def ensure_token():
     """Generate the feed token on first start: token and its hash -> data/.env (STRATA_FEED_TOKEN,
     STRATA_FEED_TOKEN_HASH); telemetry/telemetry.json keeps only the feed address. A token left in telemetry.json by
-    an older Corium moves to data/.env."""
+    an older Theriac moves to data/.env."""
     tele = {}
     if os.path.exists(TELEMETRY_CONFIG):
         with open(TELEMETRY_CONFIG, encoding="utf-8-sig") as f:
@@ -418,26 +418,11 @@ def _write_tele(tele):
     os.replace(tmp, TELEMETRY_CONFIG)
 
 
-class Cache:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.v = {}
-
-    def get(self, key, ttl, fn):
-        with self.lock:
-            hit = self.v.get(key)
-            if hit and time.time() - hit[0] < ttl:
-                return hit[1]
-            val = fn()
-            self.v[key] = (time.time(), val)
-            return val
-
-
 class FeedHandler(BaseHTTPRequestHandler):
     server_version = "StrataFeed"
     sys_version = ""
     snap = None
-    cache = Cache()
+    cache = instance.TTLCache()
 
     def log_message(self, *a):
         pass

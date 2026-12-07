@@ -95,6 +95,9 @@ nav .nav-item.on:hover { background: color-mix(in srgb, var(--color-text) 7%, tr
 /* ---- toasts spring in (leaving is animated by motion.js, it also closes the gap) */
 .toast { animation: m-toast .38s var(--m-spring) backwards; }
 .toast.m-leave { animation: none; pointer-events: none; }
+/* the same message again: a short nudge instead of a second toast */
+.toast.m-again { animation: m-toast-again var(--m-t-m) var(--m-out); }
+@keyframes m-toast-again { 40% { opacity: .82; transform: scale(calc(1 + .03 * var(--m-dist))); } }
 @keyframes m-toast { from { opacity: 0; transform: translateY(calc(12px * var(--m-dist))) scale(calc(1 - .05 * var(--m-dist))); } }
 
 /* ---- live numbers roll up when they change */

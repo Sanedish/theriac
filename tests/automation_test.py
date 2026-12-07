@@ -1,4 +1,5 @@
 """Durable alert delivery regressions; no external services are contacted."""
+import http.client as http_client
 import os
 import sys
 import tempfile
@@ -111,6 +112,37 @@ class AutomationTest(unittest.TestCase):
         self.assertEqual(self.sender.sent, 1)
         with self.assertRaises(ValueError):
             automation.configure(dest, False, 0)
+
+    def test_notify_reaches_hooks_only_through_their_own_rendering(self):
+        # a plain subject/text post would skip hooks.render's per-service escaping (Slack <!channel>, links)
+        worker = alerts.Alerts(None, None, None)
+        with mock.patch.dict(core.CFG['alerts'], {'webhooks': ['https://hooks.slack.com/services/x']}), \
+             mock.patch.object(worker, 'configured', return_value=True), mock.patch.object(worker, 'send'), \
+             mock.patch.object(hooks, 'post') as post, mock.patch.object(hooks, 'deliver_test') as test:
+            worker.notify('<!channel> s', 't', 'h')
+            post.assert_not_called()
+            worker.notify('s', 't', 'h', 'info', ('test', {'requested_by': 'owner'}))
+            test.assert_called_once_with('https://hooks.slack.com/services/x', 'owner')
+
+    def test_visitor_line_break_in_alert_title_cannot_break_ntfy_delivery(self):
+        # a gate user name like "x\ny" ends up in an alert title, then in ntfy's Title header
+        worker = alerts.Alerts(None, None, None)
+        aid = worker.raise_('gate', 'warning', 'Gate login for x\r\ny\x1bz on drive locked')
+        title = self.db.execute('SELECT title FROM alert WHERE id=?', (aid,)).fetchone()[0]
+        self.assertEqual(title, 'Gate login for x y z on drive locked')
+        sent = []
+        def http(url, method, data, headers, kind):
+            c = http_client.HTTPConnection('ntfy.example')  # putheader validates without connecting
+            c.putrequest(method, '/topic')
+            for k, v in headers.items():
+                c.putheader(k, v)
+            sent.append(headers)
+            return b''
+        with mock.patch.object(hooks, '_http', side_effect=http):  # a title from any other source, too
+            hooks.post('https://ntfy.example/topic', 'ntfy', {'title': 'a\nb\rc', 'message': 'm', 'tags': 'x\n',
+                                                               'click': 'https://example.com/\r\nX: y'})
+        self.assertEqual(sent[0]['Title'], 'a b c')
+        self.assertFalse(any(ch in v for v in sent[0].values() for ch in '\r\n'))
 
     def test_status_batches_do_not_skip_alerts_beyond_eight(self):
         for i in range(11):

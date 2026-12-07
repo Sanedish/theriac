@@ -191,7 +191,7 @@ class HardeningUnitTests(unittest.TestCase):
                     self.assertEqual(info["release_name"], self.core.RELEASE_NAME)
                     self.assertEqual(info["release_theme"], self.core.RELEASE_THEME)
                     badge = self.strata.page_vars()["<!--VERSION-->"]
-                    self.assertIn(f"Corium {self.core.VERSION} · {self.core.RELEASE_NAME}", badge)
+                    self.assertIn(f"Theriac {self.core.VERSION} · {self.core.RELEASE_NAME}", badge)
                     if tag == next_tag:
                         self.assertEqual(info["update"], {"tag": tag, "url": url})
                         self.assertIn(f"{tag} available", badge)

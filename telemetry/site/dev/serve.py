@@ -143,7 +143,7 @@ def main():
                 ctype += "; charset=utf-8"
             body = f.read_bytes()
             if rel == "index.html":
-                body = body.replace(b"{{SITE}}", b"Corium").replace(b"{{STATS_APPEARANCE}}", b"{}")
+                body = body.replace(b"{{SITE}}", b"Theriac").replace(b"{{STATS_APPEARANCE}}", b"{}")
             self.send(200, body, ctype)
 
         def do_POST(self):

@@ -1,4 +1,4 @@
-"""Corium Media bridge - the part of the media pipeline that runs inside strata.py (media/DESIGN.md 2, 9, 13).
+"""Theriac Media bridge - the part of the media pipeline that runs inside strata.py (media/DESIGN.md 2, 9, 13).
 
 media.py and worker.py hold neither strata.db nor the Cloudflare token (least privilege), so everything that needs
 one of them lives here, in one daemon thread with independent timers:
@@ -33,6 +33,7 @@ import traceback
 import urllib.parse
 
 import core
+import pathnames
 
 MEDIA_DIR = os.path.join(core.ROOT, "media")
 if MEDIA_DIR not in sys.path:
@@ -94,7 +95,7 @@ def log(msg, key=None, every=600):
 
 def _mod(name):
     """Lazily imported module (strata's rules / cloudflare / files / media_rules / media_edge, or a media/ module):
-    a broken pipeline module can never keep Corium from starting."""
+    a broken pipeline module can never keep Theriac from starting."""
     return importlib.import_module(name)
 
 
@@ -263,9 +264,9 @@ class Child:
 
 
 class Supervisor:
-    """Starts media.py / worker.py with Corium's own interpreter (pythonw under the scheduled task), keeps them
+    """Starts media.py / worker.py with Theriac's own interpreter (pythonw under the scheduled task), keeps them
     healthy, restarts with backoff 10 s, 30 s, 60 s ... 5 min and records supervisor.* events. A healthy instance it
-    did not start (e.g. left running across a Corium restart) is adopted as "external" and never touched: only
+    did not start (e.g. left running across a Theriac restart) is adopted as "external" and never touched: only
     processes this object spawned are ever killed."""
 
     def __init__(self, children, emit=None, backoff=BACKOFF, clock=time.time, max_fails=3,
@@ -348,11 +349,11 @@ class Supervisor:
         env.setdefault("PYTHONIOENCODING", "utf-8")
         flags = NOWIN | (BELOW_NORMAL if c.priority == "below_normal" else 0)
         with open(c.out, "ab") as out, open(c.err, "ab") as err:
-            out.write(("\n--- %s started by the Corium supervisor ---\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode())
+            out.write(("\n--- %s started by the Theriac supervisor ---\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode())
             out.flush()
             c.proc = subprocess.Popen(c.argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=c.cwd, env=env,
                                       creationflags=flags, close_fds=True)
-        core.tie_to_me(c.proc)  # ends with Corium (a task stop no longer orphans media.py / worker.py)
+        core.tie_to_me(c.proc)  # ends with Theriac (a task stop no longer orphans media.py / worker.py)
         c.pid, c.started, c.fails, c.state, c.healthy_since = c.proc.pid, now, 0, "starting", None
         if c.pending_reason is not None:
             c.restarts += 1
@@ -397,7 +398,7 @@ class Supervisor:
 
 
 def default_children(c, store, python=None, media_dir=MEDIA_DIR, data_dir=None):
-    """media.py (hot path) and worker.py (BELOW_NORMAL). The interpreter is Corium's own: pythonw under the
+    """media.py (hot path) and worker.py (BELOW_NORMAL). The interpreter is Theriac's own: pythonw under the
     scheduled task, python in a console. Output is appended to data/media.out|err and data/worker.out|err."""
     py = python or sys.executable or "python"
     data_dir = data_dir or os.path.join(core.HOME, "data")
@@ -954,15 +955,10 @@ class Bridge(threading.Thread):
 
     # ------------------------------------------------------------ negotiation (start, 6 h, settings change)
     def _video_exts(self):
-        c = self.conf
-        if _mod("video_stream").options(c)["strategy"] not in ("complete", "background"):
-            return ()
-        try:  # without ffmpeg `_v=webm` would only ever answer 302 ?_v=orig - not worth a rewrite
-            if not _mod("sandbox").which("ffmpeg", c):
-                return ()
-        except Exception:
-            return ()
-        return ("mp4", "m4v", "mov")
+        """Videos the edge rewrites to ?_v=<format>: none (the rule is removed). With video.favor_compressed on, Caddy
+        forwards query-less videos to ?transco=<format> visibly instead (media_rules @nvid); with it off they are
+        served as uploaded. An invisible edge rewrite would hide the bare URL from that forward."""
+        return ()
 
     def negotiate(self):
         """Configured auto/edge -> install the edge rules; success = effective edge. A permission error (401/403, no
@@ -1063,7 +1059,7 @@ class Bridge(threading.Thread):
                                                   "min_bytes", "threads", "prewarm_uploads", "prewarm_popular")},
                 "video": {k: v.get(k) for k in ("enabled", "codec", "encoder", "gpu", "gpu_jobs", "gpu_decode",
                                                 "crf_av1", "preset_av1", "crf_vp9", "crf_h264", "preset_h264",
-                                                "nvenc_cq", "nvenc_preset", "audio_kbps", "threads", "cpu_pct",
+                                                "nvenc_cq", "nvenc_preset", "audio_kbps", "audio_fix", "favor_compressed", "threads", "cpu_pct",
                                                 "max_seconds", "max_bytes", "min_saving", "timeout_factor", "strategy",
                                                 *_mod("video_stream").SETTINGS)}}
 
@@ -1081,7 +1077,7 @@ class Bridge(threading.Thread):
                 "image": {k: img.get(k) for k in ("sync_budget_s", "sync_max_mp", "prewarm_uploads", "prewarm_popular")},
                 "video": {k: v.get(k) for k in ("enabled", "codec", "format", "encoder", "gpu", "gpu_jobs",
                                                  "gpu_decode", "crf_av1", "preset_av1", "crf_vp9", "crf_h264",
-                                                 "preset_h264", "nvenc_cq", "nvenc_preset", "audio_kbps", "threads",
+                                                 "preset_h264", "nvenc_cq", "nvenc_preset", "audio_kbps", "audio_fix", "favor_compressed", "threads",
                                                  "cpu_pct", "max_seconds", "max_bytes", "min_saving", "strategy",
                                                  *_mod("video_stream").SETTINGS)},
                 "file_policy": {"enabled": bool((c.get("file_policy") or {}).get("enabled"))}}
@@ -1261,6 +1257,9 @@ def _path(v):
         raise ValueError("path must be a drive-relative path starting with /")
     if any(p in (".", "..") for p in v.split("/")):
         raise ValueError("path must not contain . or .. segments")
+    bad = next((pathnames.bad_segment(p) for p in v.split("/") if p and pathnames.bad_segment(p)), None)
+    if bad:
+        raise ValueError("path: " + bad)
     return v
 
 
@@ -1486,7 +1485,7 @@ def _post_settings(b, user, body, A):
         ints.update({k: (lo, hi) for k, (lo, hi, _default) in _mod("video_stream").SETTINGS.items()})
         checked = {}
         for k, val in raw.items():
-            if k in ("enabled", "gpu_decode"):
+            if k in ("enabled", "gpu_decode", "audio_fix", "favor_compressed"):
                 if not isinstance(val, bool):
                     raise ValueError("video.%s must be true or false" % k)
             elif k in enums:

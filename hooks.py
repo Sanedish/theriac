@@ -26,14 +26,14 @@ Events
 
 Templates are the JSON body the hook receives, in the e-mail templates' syntax ({{name}}, {{#name}}...{{/name}},
 {{^name}}...{{/name}}). Text values are JSON-escaped; for Discord also markdown-escaped and mention-proof (only the
-mentions in look.mention can ping). Lists and objects Corium builds (fields, figures) go in as JSON. Empty strings,
+mentions in look.mention can ping). Lists and objects Theriac builds (fields, figures) go in as JSON. Empty strings,
 objects and lists are dropped before sending, so optional parts (avatar, thumbnail, footer) can stay in a template.
 For ntfy the body's title / message / priority / tags / click become ntfy's headers.
 
 Public mode works on the variables, never on the template: an alert is rewritten to what the public stats page
 would show (a public host or the site going down / coming back, the error-rate alert) or dropped; details, addresses,
 user names, paths and the non-public figures (blacklist, alerts) never reach the template, so no template can leak
-them. Its figures come from feed.py, the same redacted aggregate as Corium Telemetry's public page.
+them. Its figures come from feed.py, the same redacted aggregate as Theriac Telemetry's public page.
 """
 import hashlib
 import json
@@ -296,7 +296,7 @@ def default_template(fmt, event, p=None):
 
 def fill(src, vals, unknown=None):
     """The e-mail templates' syntax with JSON escaping: strings become JSON string content, lists and objects (the
-    ones Corium builds) go in as JSON."""
+    ones Theriac builds) go in as JSON."""
     def section(m):
         if m.group(2) not in vals and unknown is not None:
             unknown.add(m.group(2))
@@ -351,7 +351,7 @@ def _url(v):
 
 def discord_limits(body, allowed):
     """Discord's limits and shape, so a template can't make the whole message bounce: lengths cut, unknown keys
-    dropped, mentions limited to the profile's (allowed_mentions always comes from Corium, never the template)."""
+    dropped, mentions limited to the profile's (allowed_mentions always comes from Theriac, never the template)."""
     out = {}
     if body.get("content"):
         out["content"] = _cut(body["content"], 2000)
@@ -469,10 +469,6 @@ def _dur(s):
     s = max(0, int(s))
     return "%d s" % s if s < 90 else "%d min" % round(s / 60) if s < 5400 else "%.1f h" % (s / 3600) if s < 172800 \
         else "%.1f days" % (s / 86400)
-
-
-def _flag(cc):
-    return "".join(chr(0x1F1E6 + ord(c) - 65) for c in cc) if re.fullmatch(r"[A-Z]{2}", cc or "") else ""
 
 
 def spark(vals, n=24):
@@ -684,7 +680,7 @@ SPANS = {"24h": 86400, "7d": 604800, "30d": 2592000}
 
 
 def _current():
-    """comp -> up right now (from the probes), for outages whose "back up" alert never came (Corium was stopped)."""
+    """comp -> up right now (from the probes), for outages whose "back up" alert never came (Theriac was stopped)."""
     cur = {}
     if SNAP:
         try:
@@ -954,7 +950,7 @@ def _http(url, method, data, headers, kind):
     if u.scheme not in ("http", "https") or not u.hostname:
         raise HookError("%s webhook: only http(s) URLs" % kind)
     import files  # here, not at the top: files imports core like we do, and this keeps start-up order untouched
-    req = urllib.request.Request(url, data=data, method=method, headers=dict({"User-Agent": "Corium/1"}, **headers))
+    req = urllib.request.Request(url, data=data, method=method, headers=dict({"User-Agent": "Theriac/1"}, **headers))
     try:  # the pinned opener refuses loopback / private / metadata addresses, also after DNS tricks and redirects
         with files._pinned_opener().open(req, timeout=15) as r:
             return r.read(256 * 1024)
@@ -974,17 +970,22 @@ def _with_query(url, **add):
     return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, urllib.parse.urlencode(q), ""))
 
 
+def header_value(v):
+    """One line of ASCII. Titles carry visitor-chosen text (a gate user name, a path); a line break in a header
+    makes http.client refuse the whole request, and with it every alert batched with the offending one."""
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(v or "").encode("ascii", "replace").decode()).strip()
+
+
 def post(url, fmt, body, method="POST", target=None):
     """Send a rendered body. Returns the parsed answer for Discord's ?wait=true, else None."""
     if fmt == "ntfy":
-        ascii_ = lambda s: str(s or "").encode("ascii", "replace").decode()
         headers = {"Content-Type": "text/plain; charset=utf-8"}
         for k, h in (("title", "Title"), ("priority", "Priority"), ("tags", "Tags")):
             if body.get(k):
-                headers[h] = ascii_(body[k])[:250]
+                headers[h] = header_value(body[k])[:250]
         if _url(body.get("click")):
-            headers["Click"] = ascii_(body["click"])
-        data = str(body.get("message") or body.get("title") or "Corium").encode()
+            headers["Click"] = header_value(body["click"])
+        data = str(body.get("message") or body.get("title") or "Theriac").encode()
     else:
         headers, data = {"Content-Type": "application/json"}, json.dumps(body, ensure_ascii=False).encode("utf-8")
     raw = _http(target or url, method, data, headers, fmt)

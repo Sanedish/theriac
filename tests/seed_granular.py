@@ -9,8 +9,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from testenv import BASE, HOSTPORT, PORT  # noqa: E402,F401
 
-BASE, DB, FILES = "http://127.0.0.1:8190", sys.argv[1], sys.argv[2]
+DB, FILES = sys.argv[1], sys.argv[2]
 assert "scratchpad" in DB.replace("\\", "/")
 
 

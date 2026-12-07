@@ -1,6 +1,6 @@
-"""Corium core - config, access-log tailer, metric scrapers, probes and the SQLite queries.
+"""Theriac core - config, access-log tailer, metric scrapers, probes and the SQLite queries.
 
-Everything here runs inside the private Corium process. Nothing in this module is reachable from the
+Everything here runs inside the private Theriac process. Nothing in this module is reachable from the
 public telemetry page: that only ever sees what feed.py deliberately builds from these queries.
 """
 import os as _os
@@ -68,16 +68,16 @@ DEFAULTS = {
         "prefix": "strata",              # cookies <prefix>_session, API keys <prefix>_..., CF list <prefix>_blacklist
         "token_env": "CF_API_TOKEN",     # environment variable that overrides cloudflare.api_token
         "accent": "",                    # default accent colour of this instance's dashboard (#rrggbb)
-        "siblings": [],                  # [{"name", "url"}] - other Corium dashboards, linked in the sidebar
-        "cdn_listen": ":8080",           # the CDN site block Corium renders (Caddyfile import)
+        "siblings": [],                  # [{"name", "url"}] - other Theriac dashboards, linked in the sidebar
+        "cdn_listen": ":8080",           # the CDN site block Theriac renders (Caddyfile import)
         # how the tunnel is restarted after an ingress change: {"kind": "service"|"task", "name": "..."}
         "tunnel_restart": {},
         "dry_run": False,                # test instances: validate Caddy configs but never reload Caddy
         "update_repo": "Sanedish/corium",  # "owner/name" on GitHub: once a day, look for a newer release ("" = never)
-        "watermark": True,               # subtle "powered by CORIUM" Erik watermark on public pages
+        "watermark": True,               # subtle "powered by THERIAC" Erik watermark on public pages
     },
     "listen": "127.0.0.1:8090",          # admin UI + API (Caddy exposes it to the LAN)
-    "feed_listen": "127.0.0.1:8081",     # redacted feed for Corium Telemetry - loopback only
+    "feed_listen": "127.0.0.1:8081",     # redacted feed for Theriac Telemetry - loopback only
     "feed_token_hash": "",               # sha256 of the telemetry token; generated on first start
     "auth": {"user": "", "password_hash": "", "session_hours": 336},
     "access_log": "",
@@ -117,11 +117,11 @@ DEFAULTS = {
         "k_anon": 3,                     # a country / folder is only named with at least this many visitors
     },
     "cloudflare": {"api_token": "", "zone_id": "", "zone_name": ""},
-    # serving config: Corium renders the CDN site into <home>/generated/cdn.caddy (see rules.py)
+    # serving config: Theriac renders the CDN site into <home>/generated/cdn.caddy (see rules.py)
     "caddyfile": "",
     "transform_listen": "127.0.0.1:8083",
     "gate_listen": "127.0.0.1:8085",     # gate.py: login in front of proxied services (forward_auth) - loopback only
-    # Proxy drives ("services") pointing at this PC itself: allowed from the UI except reserved ports (Corium's and
+    # Proxy drives ("services") pointing at this PC itself: allowed from the UI except reserved ports (Theriac's and
     # Caddy's own admin / feeds / gates of every instance, monitoring, see rules.reserved_ports). A reserved port can
     # only be opened by listing the exact address here - deliberately never through the UI or the API.
     "proxy_local_allow": [],
@@ -130,7 +130,7 @@ DEFAULTS = {
     "upload": {"chunk_mb": 32, "max_chunk_mb": 95, "parallel": 3, "stale_hours": 48},
     "versions_keep": 10,
     # Usage statistics (usage.py, docs/USAGE-STATISTICS.md): anonymous aggregate numbers, once a day, ONLY after the
-    # owner said yes (setup.py or Settings > System). DO_NOT_TRACK=1 / CORIUM_NO_USAGE=1 override it.
+    # owner said yes (setup.py or Settings > System). DO_NOT_TRACK=1 / THERIAC_NO_USAGE=1 override it.
     "usage": {"enabled": False,
               "asked": False,                # the owner has answered the question (yes or no): don't ask again
               "endpoint": "",                # "" = usage.DEFAULT_ENDPOINT; https only
@@ -184,7 +184,7 @@ DEFAULTS = {
                "max_per_hour": 12, "max_per_alert_per_hour": 1, "mail_silenced": False, "silenced_alerts": [],
                "provider": "", "smtp": {"host": "", "port": 0, "security": "starttls", "user": "", "password": ""},
                "digest_hour": 8, "digest": "daily", "webhooks": []},
-    # Corium Media (media/DESIGN.md): format negotiation, WebM variants, scan gate, circuit breaker.
+    # Theriac Media (media/DESIGN.md): format negotiation, WebM variants, scan gate, circuit breaker.
     # rules.write_media_config() copies this section into media/media.json for media.py / worker.py.
     "media": {
         "transcoding": {"mode": "off", "audio_sources": "all", "audio_target": "mp3", "audio_kbps": 256,
@@ -204,9 +204,9 @@ DEFAULTS = {
             "custom_fields": {},
         },
         # off until deployed: rules.render() only emits media routes (and the bridge only starts media.py /
-        # worker.py) when this is on, so a Corium restart mid-rollout cannot point Caddy at a dead :8084.
+        # worker.py) when this is on, so a Theriac restart mid-rollout cannot point Caddy at a dead :8084.
         "enabled": False,
-        "listen": "127.0.0.1:8084",       # media.py; Corium Transform keeps 8083 (?ver=, signed links)
+        "listen": "127.0.0.1:8084",       # media.py; Theriac Transform keeps 8083 (?ver=, signed links)
         "cache_root": "data/media-cache", # local disk, not published (relative: inside the instance home)
         "cache_max_gb": 150,
         "db": "data/media.db",
@@ -240,7 +240,7 @@ DEFAULTS = {
         "video": {"enabled": True, "format": "webm", "codec": "av1", "encoder": "cpu",
                   "crf_av1": 30, "preset_av1": 8, "crf_vp9": 32, "crf_h264": 23,
                   "preset_h264": "medium", "nvenc_cq": 25, "nvenc_preset": "p5", "gpu": "auto", "gpu_jobs": 1,
-                  "gpu_decode": True, "audio_kbps": 128, "threads": 2, "cpu_pct": 50, "max_seconds": 10800,
+                  "gpu_decode": True, "audio_kbps": 128, "audio_fix": False, "favor_compressed": True, "threads": 2, "cpu_pct": 50, "max_seconds": 10800,
                   "max_bytes": 8 << 30, "min_saving": 0.10, "timeout_factor": 15},
         "scan": {"legacy": False,  # existing library (born before cutover): never scanned / OCR'd, only compressed
                  "hold_threshold": "medium", "av_engines": ["defender", "clamav"], "require_av": True,
@@ -321,8 +321,8 @@ def _write_json(raw):
 
 
 def _move_secrets():
-    """Secrets found in strata.json (an older Corium, setup.py, a hand edit) move to data/.env, overwriting what is
-    there: Corium itself never writes one to strata.json, so a value found there is the newest. Then data/.env is
+    """Secrets found in strata.json (an older Theriac, setup.py, a hand edit) move to data/.env, overwriting what is
+    there: Theriac itself never writes one to strata.json, so a value found there is the newest. Then data/.env is
     locked down (it may have been created by hand)."""
     with _cfg_lock:
         if os.path.exists(CONFIG_PATH):
@@ -651,7 +651,7 @@ INTERNAL_PATH = re.compile(r"^/strata-(bin-)?selftest(/|$)", re.I)
 
 
 def internal(ip, ua, path):
-    """Corium's own tests and loopback requests: real visitors never look like this."""
+    """Theriac's own tests and loopback requests: real visitors never look like this."""
     return ua.startswith("strata-") or ip.startswith("127.") or ip == "::1" or bool(INTERNAL_PATH.match(path))
 
 
@@ -725,7 +725,7 @@ def suspects():
     return {ip for ip, (until, _) in list(SUSPECT.items()) if until > t}
 
 
-# This site's own public address(es), as Cloudflare sees them: the household and Corium's own tests reach the CDN
+# This site's own public address(es), as Cloudflare sees them: the household and Theriac's own tests reach the CDN
 # from here, so the crackdown never flags or bans them. Dynamic, so re-learned every 30 min and remembered 7 days.
 OWN_TRACE = "https://www.cloudflare.com/cdn-cgi/trace"
 _own = {"t": 0, "ips": None, "busy": False}
@@ -979,7 +979,7 @@ def check_update():
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return
     req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % repo,
-                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "Corium/" + VERSION})
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "Theriac/" + VERSION})
     with urllib.request.urlopen(req, timeout=20) as r:
         rel = json.load(r)
     db = connect()
@@ -1817,11 +1817,6 @@ def engine_plan(q, span):
         db.close()
 
 
-def engine_for(q, span):
-    """True when this range is answered from the rollups (see rollup.use_rollups)."""
-    return engine_plan(q, span)[0]
-
-
 def _merge_edge_into_stats(res, q, rng):
     """Merge Cloudflare edge-cached traffic into origin traffic series, totals, hosts, and countries."""
     if not res or q.get("edge") == "0":
@@ -2288,11 +2283,17 @@ def q_history(q, progress=None):
         db.close()
 
 
-def q_audit(q=None):
+def q_audit(q=None, own=None):
+    """The audit log, newest first. `own` (set by the server, never from the query) limits it to that one account,
+    matched exactly: the `user` filter is a substring search for audit.read holders, and as a self-scope it handed
+    'dan' the rows of 'daniel'."""
     q = q or {}
     limit = max(1, min(500, int(q.get("limit") or 100)))
     where, args = [], []
-    if q.get("user"):
+    if own is not None:
+        where.append("user = ? COLLATE NOCASE")
+        args.append(str(own))
+    elif q.get("user"):
         where.append("user LIKE ? ESCAPE '\\'")
         args.append("%" + str(q["user"]).replace("%", "\\%").replace("_", "\\_")[:80] + "%")
     if q.get("action"):
@@ -2317,7 +2318,7 @@ def q_audit(q=None):
 
 
 def q_runtime_logs(q=None):
-    """Bounded tail of this Corium process log. The file is rotated and secrets are redacted at write time."""
+    """Bounded tail of this Theriac process log. The file is rotated and secrets are redacted at write time."""
     q = q or {}
     limit = max(1, min(500, int(q.get("limit") or 200)))
     term = str(q.get("search") or "").strip().lower()[:120]

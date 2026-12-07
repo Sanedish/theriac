@@ -1,4 +1,4 @@
-"""media.db - verdicts, jobs, variants, events, samples and meta for Corium Media (DESIGN.md section 10).
+"""media.db - verdicts, jobs, variants, events, samples and meta for Theriac Media (DESIGN.md section 10).
 
 Shared by media.py (hot path: reads, enqueues), worker.py (claims jobs, writes verdicts and variants) and the
 bridge inside strata.py (discovery, admin). WAL lets all of them read while one writes. sqlite3 connections

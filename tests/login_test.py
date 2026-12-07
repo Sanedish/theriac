@@ -3,8 +3,9 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from testenv import BASE, HOSTPORT, PORT  # noqa: E402,F401
 
-BASE = "http://127.0.0.1:8190"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -1,10 +1,10 @@
-"""Corium Media hardware video encoding: which GPUs exist, which ffmpeg can drive them, and their encoder flags.
+"""Theriac Media hardware video encoding: which GPUs exist, which ffmpeg can drive them, and their encoder flags.
 
 Why it looks like this (media/DESIGN.md 7.6):
   * `ffmpeg -encoders` only says a build was compiled with a hardware encoder. The GPU, its driver and the
     driver's API version decide at runtime (every ffmpeg release needs a minimum NVIDIA driver, for example), so each
     device is proven with a one-frame test encode before a job is planned on it.
-  * Machines often have several ffmpeg installs (winget, an unpacked zip in C:\\ffmpeg-*, a distro package,
+  * Machines often have several ffmpeg installs (winget, an unpacked zip under Program Files, a distro package,
     jellyfin-ffmpeg). While media.tools.ffmpeg is empty and the first build cannot drive any GPU, the others are
     tried, so a driver older than the newest ffmpeg still gets hardware encoding from an older build. A configured
     media.tools.ffmpeg is the operator's choice and is never second-guessed.
@@ -231,14 +231,14 @@ def hint(backend, err, dev=None):
         need = drv.group(1) if drv else "a newer version"
         found = (" (this driver has NVENC API %s, this ffmpeg needs %s)" % (m.group(2), m.group(1))) if m else ""
         return ("This ffmpeg is newer than the NVIDIA driver%s. Update the driver to %s or newer, or install an "
-                "older ffmpeg build next to it: Corium tries every installed ffmpeg while media.tools.ffmpeg is "
+                "older ffmpeg build next to it: Theriac tries every installed ffmpeg while media.tools.ffmpeg is "
                 "empty." % (found, need))
     if backend == "nvenc":
         if "cannot load" in e or "no nvenc capable devices" in e or "no device" in e or "cuda_error_no_device" in e:
             return "No usable NVIDIA GPU: install the NVIDIA driver (in a VM, pass the GPU through to it)."
         if "incompatible client key" in e or "out of memory" in e or "too many" in e:
             return ("The GPU's limit of parallel NVENC sessions is reached (other programs are encoding); "
-                    "Corium retries later.")
+                    "Theriac retries later.")
         if "invalid gpu" in e or "requested gpu" in e:
             return "This GPU index does not exist (any more): pick another GPU in the video settings."
     if backend == "qsv" and ("mfx" in e or "session" in e or "unsupported" in e or "device" in e):
@@ -247,7 +247,7 @@ def hint(backend, err, dev=None):
         return "AMD AMF is not available: install the AMD graphics driver for this GPU."
     if backend == "vaapi":
         if "permission" in e or "denied" in e:
-            return "The account Corium runs as cannot open %s: add it to the 'render' group." % (
+            return "The account Theriac runs as cannot open %s: add it to the 'render' group." % (
                 (dev or {}).get("path") or "the render node")
         return "VAAPI cannot open this device: install the Mesa (AMD) or intel-media-driver (Intel) VA driver."
     return ""

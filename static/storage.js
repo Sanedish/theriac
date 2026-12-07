@@ -1,5 +1,5 @@
 'use strict';
-/* Corium storage: file manager for every drive, chunked + resumable uploader, file analyser. Loaded after app.js.
+/* Theriac storage: file manager for every drive, chunked + resumable uploader, file analyser. Loaded after app.js.
    Everything shown from the server passes through esc(); file names are user data. */
 
 ['files', 'upload', 'analyze'].forEach((v) => STATIC_VIEWS.add(v));
@@ -127,7 +127,7 @@ async function pollFiles(force, focus = '') {
     const root = activeZoneRoot(S.fpath, S.fmount).path;
     if (/not found/.test(e.message) && S.fpath !== root) { S.fpath = root; return pollFiles(true); }
     if (/unknown drive/.test(e.message) && served().length) { S.fmount = served()[0].mount; S.fpath = activeZoneRoot('/', S.fmount).path; return pollFiles(true); }
-    note(e.message);
+    note(e);
   }
 }
 VIEW_REFRESH.files = async () => { if (!D.me) await loadMe(); if (!D.drives) await loadDrives(); pollFiles(true); };
@@ -275,7 +275,7 @@ function cdnNote(c) {
 function purgeWarning(c) {
   if (!c || !c.pending || c.ok !== false) return '';
   return `<div class="tbar"><span class="small hot">⚠ ${fmt.n(c.pending)} Cloudflare purge${c.pending === 1 ? '' : 's'} waiting since ${esc(fmt.dt(c.oldest))}: ${esc(c.error || 'purge failed')}.
-    Until they go through, deleted files can still be served from Cloudflare’s cache. Queued purges are sent automatically once the token works (restart Corium after editing strata.json).</span>
+    Until they go through, deleted files can still be served from Cloudflare’s cache. Queued purges are sent automatically once the token works (restart Theriac after editing strata.json).</span>
     <div class="grow"></div><button class="pill" data-act="cfPurgeRetry">Retry now</button></div>`;
 }
 function trashBody() {
@@ -578,7 +578,7 @@ async function loadFilePreview(path, file) {
   }
 }
 async function loadVersions(path) {
-  try { D.vers = Object.assign(await get(`/api/files/versions?mount=${S.fmount}&path=${enc(path)}`), { path }); render(true); } catch (e) { note(e.message); }
+  try { D.vers = Object.assign(await get(`/api/files/versions?mount=${S.fmount}&path=${enc(path)}`), { path }); render(true); } catch (e) { note(e); }
 }
 function selectedPaths() { return [...S.fsel].map((n) => joinPath(S.fpath, n)); }
 function one() { return S.fsel.size === 1 ? [...S.fsel][0] : null; }
@@ -680,31 +680,31 @@ Object.assign(ACT, {
     const f = one(); if (!f) return;
     const ok = await ask({ kicker: 'Restore version', title: 'Restore v' + n + ' of ' + f + '?', ok: 'Restore', text: 'The current file becomes a new version first, so nothing is lost.' });
     if (!ok) return;
-    try { await post('/api/files/version/restore', { mount: S.fmount, path: joinPath(S.fpath, f), n: +n }); note('Restored v' + n); loadVersions(joinPath(S.fpath, f)); pollFiles(true); } catch (e) { note(e.message); }
+    try { await post('/api/files/version/restore', { mount: S.fmount, path: joinPath(S.fpath, f), n: +n }); note('Restored v' + n); loadVersions(joinPath(S.fpath, f)); pollFiles(true); } catch (e) { note(e); }
   },
   async fvdel(n) {
     const f = one(); if (!f) return;
     const ok = await ask({ kicker: 'Delete version', title: 'Permanently delete v' + n + '?', danger: true, ok: 'Delete version', text: 'The current file is not affected.' });
     if (!ok) return;
-    try { await post('/api/files/version/delete', { mount: S.fmount, path: joinPath(S.fpath, f), n: +n }); loadVersions(joinPath(S.fpath, f)); pollFiles(true); } catch (e) { note(e.message); }
+    try { await post('/api/files/version/delete', { mount: S.fmount, path: joinPath(S.fpath, f), n: +n }); loadVersions(joinPath(S.fpath, f)); pollFiles(true); } catch (e) { note(e); }
   },
-  async fhash() { const f = one(); if (!f) return; note('Hashing…'); try { await post('/api/files/hash', { mount: S.fmount, path: joinPath(S.fpath, f) }); loadInfo(joinPath(S.fpath, f)); } catch (e) { note(e.message); } },
+  async fhash() { const f = one(); if (!f) return; note('Hashing…'); try { await post('/api/files/hash', { mount: S.fmount, path: joinPath(S.fpath, f) }); loadInfo(joinPath(S.fpath, f)); } catch (e) { note(e); } },
   async fdownload() {
     const paths = selectedPaths();
     if (!paths.length) return;
     if (paths.length === 1 && fileByName([...S.fsel][0])) return download(rawUrl(S.fmount, paths[0], true));
-    try { const z = await post('/api/files/zip', { mount: S.fmount, paths }); download('/api/files/zip/' + z.token); note('Preparing ' + z.name + ' …'); } catch (e) { note(e.message); }
+    try { const z = await post('/api/files/zip', { mount: S.fmount, paths }); download('/api/files/zip/' + z.token); note('Preparing ' + z.name + ' …'); } catch (e) { note(e); }
   },
   async fmkdir() {
     const name = await ask({ kicker: 'New folder', title: 'Create a folder in ' + S.fpath, input: '', ok: 'Create' });
     if (!name) return;
-    try { const p = joinPath(S.fpath, name.trim()); await post('/api/files/mkdir', { mount: S.fmount, path: p }); invalidateFolderTree(p); note('Folder created'); pollFiles(true); } catch (e) { note(e.message); }
+    try { const p = joinPath(S.fpath, name.trim()); await post('/api/files/mkdir', { mount: S.fmount, path: p }); invalidateFolderTree(p); note('Folder created'); pollFiles(true); } catch (e) { note(e); }
   },
   async fnewfile() {
     const name = await ask({ kicker: 'New text file', title: 'Create a file in ' + S.fpath, input: 'untitled.txt', ok: 'Create & edit' });
     if (!name) return;
     const p = joinPath(S.fpath, name.trim());
-    try { await post('/api/files/text', { mount: S.fmount, path: p, text: '', create: true }); pollFiles(true); openEditor(S.fmount, p); } catch (e) { note(e.message); }
+    try { await post('/api/files/text', { mount: S.fmount, path: p, text: '', create: true }); pollFiles(true); openEditor(S.fmount, p); } catch (e) { note(e); }
   },
   async frename() {
     const old = one(); if (!old) return;
@@ -715,14 +715,14 @@ Object.assign(ACT, {
     const val = r && typeof r === 'object' ? r.value : r;
     if (!val || val === old) return;
     const to = val.startsWith('/') ? val : joinPath(S.fpath, val);
-    try { const from = joinPath(S.fpath, old); await post('/api/files/rename', { mount: S.fmount, from, to, redirect: !!(r && r.checked) }); invalidateFolderTree(from); invalidateFolderTree(to); S.fsel = new Set(); note('Renamed to ' + to); pollFiles(true); } catch (e) { note(e.message); }
+    try { const from = joinPath(S.fpath, old); await post('/api/files/rename', { mount: S.fmount, from, to, redirect: !!(r && r.checked) }); invalidateFolderTree(from); invalidateFolderTree(to); S.fsel = new Set(); note('Renamed to ' + to); pollFiles(true); } catch (e) { note(e); }
   },
   async fdelete() {
     const paths = selectedPaths(); if (!paths.length) return;
     const reason = await ask({ kicker: 'Move to trash', title: paths.length === 1 ? paths[0] : paths.length + ' items', danger: true, ok: 'Move to trash',
       text: 'They go to the trash with their versions, and can be restored from there.', input: '', placeholder: 'Reason, optional. Shown on the error page' });
     if (reason === null) return;
-    try { const r = await post('/api/files/delete', { mount: S.fmount, paths, reason: reason.trim() }); paths.forEach((p) => invalidateFolderTree(p)); S.fsel = new Set(); note('Moved ' + r.moved.length + ' item(s) to trash' + cdnNote(r.cdn)); pollFiles(true); } catch (e) { note(e.message); }
+    try { const r = await post('/api/files/delete', { mount: S.fmount, paths, reason: reason.trim() }); paths.forEach((p) => invalidateFolderTree(p)); S.fsel = new Set(); note('Moved ' + r.moved.length + ' item(s) to trash' + cdnNote(r.cdn)); pollFiles(true); } catch (e) { note(e); }
   },
   fclip(mode) { const paths = selectedPaths(); if (!paths.length) return; S.clip = { mode, mount: S.fmount, paths }; note(paths.length + ' item(s) ' + (mode === 'cut' ? 'cut' : 'copied') + '. Open the target folder and paste.'); render(true); },
   async fpaste() {
@@ -735,22 +735,22 @@ Object.assign(ACT, {
       if (c.mode === 'cut') S.clip = null;
       note(r.job ? 'Working in the background. Progress is under Jobs.' : 'Done'); pollFiles(true);
       if (r.job) setTimeout(() => pollFiles(true), 1500);
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   async fmoveto() {
     const paths = selectedPaths(); if (!paths.length) return;
     const dest = await pickFolder({ title: 'Move ' + paths.length + ' item(s) to…', mount: S.fmount, path: S.fpath, allowCopy: true });
     if (!dest) return;
-    try { const r = await post(dest.copy ? '/api/files/copy' : '/api/files/move', { mount: S.fmount, paths, dest_mount: dest.mount, dest: dest.path }); paths.forEach((p) => invalidateFolderTree(p)); invalidateFolderTree(dest.path, dest.mount); S.fsel = new Set(); note(r.job ? 'Working in the background. Progress is under Jobs.' : 'Moved'); pollFiles(true); } catch (e) { note(e.message); }
+    try { const r = await post(dest.copy ? '/api/files/copy' : '/api/files/move', { mount: S.fmount, paths, dest_mount: dest.mount, dest: dest.path }); paths.forEach((p) => invalidateFolderTree(p)); invalidateFolderTree(dest.path, dest.mount); S.fsel = new Set(); note(r.job ? 'Working in the background. Progress is under Jobs.' : dest.copy ? 'Copied' : 'Moved'); pollFiles(true); } catch (e) { note(e); }
   },
   async frestore(arg) {
     const i = arg.indexOf('|');
-    try { const r = await post('/api/files/restore', { mount: S.fmount, batch: arg.slice(0, i), path: arg.slice(i + 1) }); invalidateFolderTree(r.path || arg.slice(i + 1)); note('Restored ' + r.path); pollFiles(true); } catch (e) { note(e.message); }
+    try { const r = await post('/api/files/restore', { mount: S.fmount, batch: arg.slice(0, i), path: arg.slice(i + 1) }); invalidateFolderTree(r.path || arg.slice(i + 1)); note('Restored ' + r.path); pollFiles(true); } catch (e) { note(e); }
   },
   async femptytrash() {
     const ok = await ask({ kicker: 'Empty trash', title: 'Permanently delete everything in the trash of ' + mountName(S.fmount) + '?', danger: true, ok: 'Delete permanently', text: 'This can’t be undone, and their version history goes too.' });
     if (!ok) return;
-    try { const r = await post('/api/files/empty-trash', { mount: S.fmount }); note('Trash emptied, ' + fmt.bytes(r.freed) + ' freed' + cdnNote(r.cdn)); pollFiles(true); } catch (e) { note(e.message); }
+    try { const r = await post('/api/files/empty-trash', { mount: S.fmount }); note('Trash emptied, ' + fmt.bytes(r.freed) + ' freed' + cdnNote(r.cdn)); pollFiles(true); } catch (e) { note(e); }
   },
   fedit() { const f = one(); if (f) openEditor(S.fmount, joinPath(S.fpath, f)); },
   fshare() { const f = one(); if (f && typeof openLinkEditor === 'function') openLinkEditor({ mount: S.fmount, path: joinPath(S.fpath, f) }); },
@@ -890,7 +890,7 @@ function fileKeys(e) {
     const pending = {};
     S.clipPastePending = pending;
     setTimeout(() => { if (S.clipPastePending === pending) { S.clipPastePending = null; ACT.fpaste(); } }, 0);
-    return false; // let the paste event give OS files/images priority over Corium's clipboard
+    return false; // let the paste event give OS files/images priority over Theriac's clipboard
   }
   return false;
 }
@@ -924,7 +924,7 @@ document.addEventListener('drop', async (e) => {
   const dest = t.dataset.dropdir;
   if (!d.paths || d.paths.some((p) => dest === p || dest.startsWith(p + '/'))) return note('Can’t move a folder into itself');
   if (d.paths.every((p) => parentOf(p) === dest)) return;
-  try { const r = await post(e.ctrlKey ? '/api/files/copy' : '/api/files/move', { mount: d.mount, paths: d.paths, dest_mount: S.fmount, dest }); d.paths.forEach((p) => invalidateFolderTree(p, d.mount)); invalidateFolderTree(dest); S.fsel = new Set(); note((e.ctrlKey ? 'Copied ' : 'Moved ') + d.paths.length + ' item(s) to ' + dest + (r.job ? ' (in the background)' : '')); pollFiles(true); } catch (err) { note(err.message); }
+  try { const r = await post(e.ctrlKey ? '/api/files/copy' : '/api/files/move', { mount: d.mount, paths: d.paths, dest_mount: S.fmount, dest }); d.paths.forEach((p) => invalidateFolderTree(p, d.mount)); invalidateFolderTree(dest); S.fsel = new Set(); note((e.ctrlKey ? 'Copied ' : 'Moved ') + d.paths.length + ' item(s) to ' + dest + (r.job ? ' (in the background)' : '')); pollFiles(true); } catch (err) { note(err); }
 });
 
 /* ---- link preview: what Discord, Slack, Telegram... show for a shared link, and this file's or folder's own
@@ -956,7 +956,7 @@ function linkPreviewPanel(path, isDir) {
   if (L.loading) return loading('Building link preview card', { source: 'sharing meta & rules', detail: 'Resolving OpenGraph title, description and image overrides' });
   if (L.error) return `<div class="empty hot">${esc(L.error)}</div>`;
   const M = L.meta, dr = L.draft;
-  if (M.native) return '<div class="small dim lp-note">Discord, Slack and the others show pictures, videos and web pages themselves, so Corium adds no card.</div>';
+  if (M.native) return '<div class="small dim lp-note">Discord, Slack and the others show pictures, videos and web pages themselves, so Theriac adds no card.</div>';
   if (M.folder_without_gallery) return '<div class="small dim lp-note">Folders get a link preview only inside a Gallery rule. Everywhere else the folder URL is a 404.</div>';
   const off = dr.off === true || (dr.off == null && M.settings.off === true && !M.rule);
   const title = dr.title || M.title, desc = dr.description || M.description;
@@ -992,11 +992,11 @@ Object.assign(ACT, {
         patterns: [+isDir ? L.meta.url_path.replace(/\/$/, '') : L.meta.url_path], params });
       note('Link preview saved. Discord and the others refresh their copy within a few hours.');
       loadLinkPreview(L.path);
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   async lpReset() {
     const L = D.lp; if (!L?.meta?.rule) return;
-    try { await post('/api/serving/rule/delete', { id: L.meta.rule.id }); note('Back to the automatic link preview'); loadLinkPreview(L.path); } catch (e) { note(e.message); }
+    try { await post('/api/serving/rule/delete', { id: L.meta.rule.id }); note('Back to the automatic link preview'); loadLinkPreview(L.path); } catch (e) { note(e); }
   },
 });
 document.addEventListener('change', (e) => {
@@ -1011,7 +1011,7 @@ document.addEventListener('input', (e) => {
     clearTimeout(searchT);
     if (S.fq.length < 2) { D.fsearch = null; render(true); return; }
     searchT = setTimeout(async () => {
-      try { D.fsearch = await get(`/api/files/search?mount=${S.fmount}&q=${enc(S.fq)}&within=${enc(S.fpath)}`); render(true); } catch (err) { note(err.message); }
+      try { D.fsearch = await get(`/api/files/search?mount=${S.fmount}&q=${enc(S.fq)}&within=${enc(S.fpath)}`); render(true); } catch (err) { note(err); }
     }, 280);
   } else if (e.target.id === 'updest') {
     S.upPath = '/' + e.target.value.replace(/^\/+/, ''); save();
@@ -1031,6 +1031,7 @@ document.addEventListener('keydown', (e) => {
 /* ---- folder picker (move to / upload destination) */
 
 function pickFolder(o) {
+  if (S.picker) S.picker.resolve(null); // replaced, so cancelled: nothing keeps waiting on it
   return new Promise((resolve) => {
     S.picker = { title: o.title, mount: o.mount, path: o.path || '/', dirs: null, total: 0, offset: 0, limit: 200,
       q: '', loadId: 0, resolve, allowCopy: o.allowCopy, copy: false };
@@ -1057,7 +1058,7 @@ OVERLAYS.push(() => {
       <div class="picker-search"><input id="pickSearch" class="input" value="${esc(P.q)}" placeholder="Find a folder here…" aria-label="Find a folder"><button class="pill on" data-act="pickApplySearch">Search</button>${P.q ? '<button class="pill" data-act="pickClearSearch">Clear</button>' : ''}</div>
       <div class="plist">${P.dirs == null ? `<div class="empty loading">${icon('loader-circle', 'sm spin')}Loading…</div>` : P.error ? `<div class="empty hot">${esc(P.error)}</div>` : P.dirs.map((d) => `<button data-act="pickGo" data-arg="${esc(joinPath(P.path, d))}"><span class="fico dir"></span>${esc(d)}</button>`).join('') || '<div class="empty">No matching folders here.</div>'}</div>
       <div class="picker-pages"><span class="small dim">${P.dirs == null || P.error ? '' : `${fmt.n(P.total ? P.offset + 1 : 0)}–${fmt.n(last)} of ${fmt.n(P.total)} folders`}</span><div class="grow"></div><button class="pill" data-act="pickPage" data-arg="-1" ${P.offset <= 0 ? 'disabled' : ''}>Previous</button><button class="pill" data-act="pickPage" data-arg="1" ${P.offset + P.limit >= P.total ? 'disabled' : ''}>Next</button></div>
-      ${P.allowCopy ? `<label class="dlg-check"><input type="checkbox" id="pickcopy" ${P.copy ? 'checked' : ''}> Copy instead of move</label>` : ''}
+      ${P.allowCopy ? `<label class="dlg-check"><input type="checkbox" id="pickcopy" data-change="pickCopy" ${P.copy ? 'checked' : ''}> Copy instead of move</label>` : ''}
     </div>
     <div class="acts"><button class="btn btn-primary" data-act="pickOk">Choose ${esc(mountName(P.mount))}:${esc(P.path)}</button><button class="btn btn-secondary" data-act="pickNew">New folder here</button>
       <div class="grow"></div><button class="btn btn-secondary" data-act="pickCancel">Cancel</button></div></div></div>`;
@@ -1077,9 +1078,11 @@ Object.assign(ACT, {
     if (!P) return;
     const name = await ask({ kicker: 'New folder', title: 'Create a folder in ' + (P.path || '/'), input: '', placeholder: 'Folder name', ok: 'Create' });
     if (!name || !name.trim()) return;
-    try { const path = joinPath(P.path, name.trim()); await post('/api/files/mkdir', { mount: P.mount, path }); invalidateFolderTree(path, P.mount); P.path = path; pickerLoad(); } catch (e) { note(e.message); }
+    try { const path = joinPath(P.path, name.trim()); await post('/api/files/mkdir', { mount: P.mount, path }); invalidateFolderTree(path, P.mount); P.path = path; pickerLoad(); } catch (e) { note(e); }
   },
-  pickOk() { const P = S.picker; S.picker = null; renderOverlay(); P.resolve({ mount: P.mount, path: P.path, copy: !!($('#pickcopy') && $('#pickcopy').checked) }); },
+  // the choice lives in the model: every pickerLoad() redraws the overlay, and pickOk() removes it before resolving
+  pickCopy(v) { if (S.picker) S.picker.copy = !!v; },
+  pickOk() { const P = S.picker; if (!P) return; S.picker = null; renderOverlay(); P.resolve({ mount: P.mount, path: P.path, copy: !!P.copy }); },
   pickCancel(_, el, e) { if (e && el && el.classList.contains('palbg') && e.target !== el) return; const P = S.picker; S.picker = null; renderOverlay(); if (P) P.resolve(null); },
 });
 
@@ -1098,7 +1101,7 @@ async function openEditor(mount, path) {
       <div class="edfoot small dim">${esc(t.encoding)} · ${esc(fmt.bytes(t.size))} · each save keeps the previous version</div></div>`;
     $('#edtext').value = t.text;
     $('#edtext').focus();
-  } catch (e) { note(e.message); }
+  } catch (e) { note(e); }
 }
 Object.assign(ACT, {
   async edSave() {
@@ -1108,7 +1111,7 @@ Object.assign(ACT, {
       E.orig = E.text; E.mtime = r.mtime;
       const d = $('#eddirty'); if (d) d.textContent = 'saved ' + fmt.time(Date.now() / 1000);
       note('Saved'); if (S.view === 'files') pollFiles(true);
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   async edClose() {
     const E = S.editor; if (!E) return;
@@ -1279,7 +1282,7 @@ function onDropFiles(list, dir) {
   let mount, base;
   if (S.view === 'files' && S.ftab === 'files') { mount = S.fmount; base = dir || S.fpath; }
   else { mount = S.upMount; base = dir || S.upPath; }
-  smartQueue(list, mount, base).catch((e) => note('Smart-Sorting failed: ' + e.message));
+  smartQueue(list, mount, base).catch((e) => note('Smart-Sorting failed: ' + e.message, { err: true }));
 }
 async function smartQueue(list, mount, dir) {
   if (!D.me) await loadMe();
@@ -1526,7 +1529,7 @@ Object.assign(ACT, {
       const r = await post('/api/files/delete', { mount: u.mount, paths: [u.dest], reason: reason.trim() });
       invalidateFolderTree(u.dest, u.mount); u.status = 'deleted'; u.url = '';
       note('Moved to trash' + cdnNote(r.cdn)); liveSoon(); loadUploadsSrv();
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   async upRenameDone(id) {
     const u = U.find((x) => x.id === +id); if (!u || u.status !== 'done') return;
@@ -1541,7 +1544,7 @@ Object.assign(ACT, {
       await post('/api/files/rename', { mount: u.mount, from: u.dest, to, redirect: !!(r && r.checked) });
       invalidateFolderTree(u.dest, u.mount); invalidateFolderTree(to, u.mount);
       u.dest = to; u.url = ''; note('Renamed to ' + val); liveSoon();
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   async upMoveDone(id) {
     const u = U.find((x) => x.id === +id); if (!u || u.status !== 'done') return;
@@ -1554,7 +1557,7 @@ Object.assign(ACT, {
       const name = u.dest.split('/').pop();
       u.mount = +dest.mount; u.dest = joinPath(dest.path, name); u.url = '';
       note(r.job ? 'Working in the background. Progress is under Jobs.' : 'Moved to ' + dest.path); liveSoon();
-    } catch (e) { note(e.message); }
+    } catch (e) { note(e); }
   },
   upMount(id) { S.upMount = +id; S.upPath = zoneRoots(S.upMount).find((z) => z.access === 'write')?.path || '/'; save(); render(true); },
   upPolicyDefault(p) { S.upPolicy = p; save(); render(true); },
@@ -1562,7 +1565,7 @@ Object.assign(ACT, {
   upHere() { S.upMount = S.fmount; S.upPath = S.fpath; save(); go('upload'); },
   upOpenDest() { S.fmount = S.upMount; ACT.fgo(S.upPath); go('files'); },
   upResumeSrv(id) { const s = (D.uploadsSrv?.sessions || []).find((x) => x.id === id); if (!s) return; S.resumeFor = s; note('Select the same file again to resume ' + s.path.split('/').pop()); $('#upf').click(); },
-  async upDiscardSrv(id) { try { await post(`/api/upload/${id}/abort`, {}); loadUploadsSrv(); } catch (e) { note(e.message); } },
+  async upDiscardSrv(id) { try { await post(`/api/upload/${id}/abort`, {}); loadUploadsSrv(); } catch (e) { note(e); } },
 });
 async function loadUploadsSrv() {
   try { D.uploadsSrv = await get('/api/uploads'); if (S.view === 'upload') render(true); } catch { /* ignore */ }
@@ -1705,7 +1708,7 @@ async function pollAnalyze(force = false) {
       if (mountChanged || indexChanged || force || (S.anTab === 'dupes' && !D.dupes) ||
           (S.anTab === 'cold' && D.anList?.kind !== 'cold')) await loadAnalyzeDetail();
     }
-  } catch (e) { if (request === anRequest) note(e.message); }
+  } catch (e) { if (request === anRequest) note(e); }
   finally { if (request === anRequest) anRefreshing = false; }
 }
 VIEW_REFRESH.analyze = pollAnalyze;
@@ -1725,7 +1728,7 @@ async function loadAnalyzeDetail() {
     if (tab === 'dupes') D.dupes = detail;
     else D.anList = { ...detail, kind: 'cold' };
     render(true);
-  } catch (e) { if (request === anDetailRequest) note(e.message); }
+  } catch (e) { if (request === anDetailRequest) note(e); }
 }
 
 /* ---- charts: inline SVG and flat boxes, no library. The legend or labels carry the values. */
@@ -1881,7 +1884,7 @@ function analyzeKpis(A) {
     ${anKpi('Largest file', t ? fmt.bytes(t.largest) : '—', largest?.split('/').pop() || '', { tab: 'largest', title: largest })}
     ${anKpi('Duplicates', dup ? fmt.bytes(dup.wasted) : '—', dup ? fmt.n(dup.groups) + ' groups · ' + fmt.n(dup.files) + ' files' : '', { tab: 'dupes', severity: severity(dup?.wasted), title: dup && `${fmt.n(dup.hashed)} of ${fmt.n(dup.candidates)} candidates hashed` })}
     ${anKpi('Cold at origin', t ? fmt.pct(share(A.cold.b, t.bytes)) : '—', t ? fmt.bytes(A.cold.b) + ' · 90 days' : '', { tab: 'cold' })}
-    ${anKpi('Corium overhead', t ? fmt.bytes(overhead) : '—', t ? fmt.bytes(ov.trash?.bytes || 0) + ' trash' : '', { tab: 'cleanup', severity: severity(overhead) })}
+    ${anKpi('Theriac overhead', t ? fmt.bytes(overhead) : '—', t ? fmt.bytes(ov.trash?.bytes || 0) + ' trash' : '', { tab: 'cleanup', severity: severity(overhead) })}
     ${anKpi('Surpassing Cache Limit', limit ? fmt.n(limit.c) : '—', '> 512 MB · uncached', { quiet: limit?.c === 0, severity: limit?.c > 0 ? 'warning' : '' })}
   </div>`;
 }
@@ -1971,7 +1974,7 @@ function anTabBody() {
     const overhead = A.overhead || {};
     const usage = [['trash', 'Trash'], ['versions', 'File versions'], ...Object.keys(overhead)
       .filter((k) => k !== 'trash' && k !== 'versions').map((k) => [k, k])];
-    return `<section class="panel"><div class="ph"><h5>${icon('hard-drive')}Corium overhead</h5></div>
+    return `<section class="panel"><div class="ph"><h5>${icon('hard-drive')}Theriac overhead</h5></div>
       ${usage.map(([k, label]) => `<div class="logline"><span>${esc(label)} <span class="dim">· ${fmt.n(overhead[k]?.files || 0)} files</span></span><b>${esc(fmt.bytes(overhead[k]?.bytes || 0))}</b></div>`).join('')}
     </section>` + Object.entries(A.cleanup).map(([name, c]) => `<div class="dupe"><div class="ph"><h5>${esc(name)} · ${fmt.n(c.c)}</h5><span class="small dim">${esc(fmt.bytes(c.b))} · ${esc(c.why)}</span>
       ${c.items.length && !c.items[0].dir ? `<button class="pill danger" data-act="anTrashMany" data-arg="${esc(name)}">Move listed to trash</button>` : ''}</div>
@@ -2058,13 +2061,13 @@ Object.assign(ACT, {
       D.anList = { ...r, kind, title: { ext: extTitle, cat: 'Category: ' + value, over_cache_limit: 'Files over 512 MB', video: 'Video files' }[kind] };
       render(true);
       if (kind === 'cat') $('#an-diagnostics').scrollIntoView({ block: 'start', behavior: 'instant' });
-    } catch (e) { if (request === anDetailRequest) note(e.message); }
+    } catch (e) { if (request === anDetailRequest) note(e); }
   },
   async anTrash(arg) {
     const i = arg.indexOf('|'), mount = +arg.slice(0, i), p = arg.slice(i + 1);
     const ok = await ask({ kicker: 'Duplicate', title: 'Move this copy to the trash?', text: p, danger: true, ok: 'Move to trash' });
     if (!ok) return;
-    try { await post('/api/files/delete', { mount, paths: [p] }); note('Moved to trash'); ACT.anTab('dupes'); } catch (e) { note(e.message); }
+    try { await post('/api/files/delete', { mount, paths: [p] }); note('Moved to trash'); ACT.anTab('dupes'); } catch (e) { note(e); }
   },
   async anTrashMany(name) {
     const c = D.an.cleanup[name]; if (!c) return;
@@ -2073,7 +2076,7 @@ Object.assign(ACT, {
     if (!ok) return;
     const by = {};
     items.forEach((x) => { (by[x.mount] = by[x.mount] || []).push(x.path); });
-    try { for (const [m, paths] of Object.entries(by)) await post('/api/files/delete', { mount: +m, paths }); note('Moved ' + items.length + ' file(s) to trash'); pollAnalyze(); } catch (e) { note(e.message); }
+    try { for (const [m, paths] of Object.entries(by)) await post('/api/files/delete', { mount: +m, paths }); note('Moved ' + items.length + ' file(s) to trash'); pollAnalyze(); } catch (e) { note(e); }
   },
 });
 

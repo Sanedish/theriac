@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Corium privacy and activity logging notice.">
-<title>Corium · Privacy note</title>
+<meta name="description" content="Theriac privacy and activity logging notice.">
+<title>Theriac · Privacy note</title>
 <!--FAVICON-->
 <link rel="stylesheet" href="/styles.css?v={{V_STYLES_CSS}}">
 <link rel="stylesheet" href="/themes.css?v={{V_THEMES_CSS}}">
@@ -15,18 +15,18 @@
 <body>
 <main class="wrap doc">
   <section class="card">
-    <div class="cap">Corium · privacy and activity logging</div>
+    <div class="cap">Theriac · privacy and activity logging</div>
     <h1>Before you continue</h1>
-    <p>This dashboard is for managing Corium and its hosted services. To protect those services and support accountability, it records dashboard account activity and operational events.</p>
+    <p>This dashboard is for managing Theriac and its hosted services. To protect those services and support accountability, it records dashboard account activity and operational events.</p>
     <ul>
       <li><b>Account data:</b> username, e-mail address, account permissions, storage zones, sign-in times and whether e-mail verification and this notice were completed.</li>
       <li><b>Security and audit events:</b> timestamp, source IP, account, sign-in successes or failures, page/view opened, named dashboard action, UI field identifier changed (never its value), modal opened or closed, affected path or setting, and whether the action succeeded. Account activity records are append-only through the dashboard.</li>
       <li><b>Operational and website logs:</b> server errors and service health, plus website request paths, status, timing, bytes, IP/country, user-agent and referrer when those are present in the configured Caddy access log. These can include personal data in request paths or referrers.</li>
       <li><b>Authentication secrets:</b> passwords are stored as salted password hashes; e-mail one-time codes are short-lived and stored as keyed hashes. Passwords, one-time codes, editor contents, clipboard contents and form values are not included in dashboard activity events.</li>
       <li><b>Purpose and access:</b> the owner and administrators can inspect account, audit and operational records. Staff permissions limit dashboard views and assigned storage zones. The dashboard uses the configured Resend account to deliver login codes and invitations.</li>
-      <li><b>Retention:</b> the append-only account activity ledger is retained in the instance database without an in-dashboard deletion control. Website request retention follows the configured raw and aggregate retention periods; rotated Corium process logs are kept in a bounded set of files.</li>
+      <li><b>Retention:</b> the append-only account activity ledger is retained in the instance database without an in-dashboard deletion control. Website request retention follows the configured raw and aggregate retention periods; rotated Theriac process logs are kept in a bounded set of files.</li>
     </ul>
-    <p class="small">Do not use this system if you do not agree. Ask the owner of this Corium about access, correction or retention.</p>
+    <p class="small">Do not use this system if you do not agree. Ask the owner of this Theriac about access, correction or retention.</p>
     <div class="auth-alert" role="alert" aria-live="polite"><!--ERROR--></div>
     <form method="post" action="/privacy/accept">
       <label class="accept"><input type="checkbox" name="accept" value="yes" required><span>I have read and accept this privacy note. Acceptance is required to sign in.</span></label>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corium Transform - link modifiers for the CDN (reached only through Caddy's generated rules).
+"""Theriac Transform - link modifiers for the CDN (reached only through Caddy's generated rules).
 
     pythonw transform.py --home <instance home>     (config: <home>/transform/transform.json, see instance.py)
 
@@ -12,7 +12,7 @@
     /_gate                  forward_auth target: checks ?exp=&sig= on signed links (HMAC-SHA256)
 
 Least privilege: reads drive folders (read-only use) and its own cache dir; knows no database, no users, no
-tokens except the signing secret. Config comes from transform.json, written by Corium whenever drives change.
+tokens except the signing secret. Config comes from transform.json, written by Theriac whenever drives change.
 """
 import base64
 import hashlib
@@ -55,7 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import instance  # noqa: E402  (the instance home: --home / STRATA_HOME)
 import file_metadata
-from media_transcode import AUDIO_INPUTS, DEFAULTS as TRANSCODING, IMAGE_OUTPUTS, quality, requested_format, resolve_audio_profile
+from media_transcode import AUDIO_INPUTS, DEFAULTS as TRANSCODING, IMAGE_OUTPUTS, FormatRefused, quality, requested_format, resolve_audio_profile
 
 META_LOCK = threading.Lock()
 META_IN_FLIGHT = {}
@@ -115,6 +115,7 @@ MEDIA_DIR = os.path.join(os.path.dirname(HERE), "media")
 if MEDIA_DIR not in sys.path:
     sys.path.insert(0, MEDIA_DIR)
 import audio_stream as audio
+import config as media_config
 import gpu_compute
 CONF_PATH = instance.home("transform", "transform.json")
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif"}
@@ -154,7 +155,7 @@ _RX = {}
 
 
 def cpu_percent():
-    """Whole-machine CPU use over half a second, measured like Corium Media's breaker (None when unknown)."""
+    """Whole-machine CPU use over half a second, measured like Theriac Media's breaker (None when unknown)."""
     try:
         from media.breaker import SystemSampler
     except Exception:
@@ -178,7 +179,7 @@ def housekeeping():
 
 
 def overrides(c, mount_id, url_path, is_dir):
-    """Link-preview rule settings for a URL (transform.json "previews", written by Corium): the matching rules merged
+    """Link-preview rule settings for a URL (transform.json "previews", written by Theriac): the matching rules merged
     field by field, the most specific pattern last. Title, description and image only come from a pattern naming
     this exact file or folder; colour, card type and on / off also from wildcards (a folder's contents, a drive)."""
     path = urllib.parse.unquote(url_path)
@@ -210,26 +211,8 @@ def sign(secret, path, exp):
 
 
 def resolve(mount, url_path):
-    root = os.path.normpath(mount["path"])
-    path = urllib.parse.unquote(url_path)
-    if mount.get("prefix", "/") != "/":
-        if not (path == mount["prefix"] or path.startswith(mount["prefix"] + "/")):
-            return None, None
-        path = path[len(mount["prefix"]):] or "/"
-    parts = [p for p in path.split("/") if p]
-    if any(p in (".", "..") or p.startswith(".") or "\\" in p or ":" in p or "\x00" in p for p in parts):
-        return None, None
-    full = os.path.normpath(os.path.join(root, *parts))
-    base, real = os.path.normcase(os.path.realpath(root)), os.path.normcase(os.path.realpath(full))
-    try:
-        inside = os.path.commonpath([real, base]) == base
-    except ValueError:
-        inside = False
-    relative = os.path.relpath(real, base) if inside else ""
-    if not inside or relative != os.path.normcase(os.path.relpath(full, root)) or any(
-            p != "." and p.startswith(".") for p in relative.split(os.sep)):
-        return None, None
-    return full, "/" + "/".join(parts)
+    """(full path, "/a/b.png") or (None, None): the media library's resolver, so both refuse the same names."""
+    return media_config.resolve(mount, url_path)
 
 
 def version_file(mount, rel, n):
@@ -498,9 +481,9 @@ class Handler(BaseHTTPRequestHandler):
         if ext[1:] in AUDIO_INPUTS:
             try:
                 return self.audio_file(src, st, ext[1:], q, c, cache, edge, bypass)
-            except (ValueError, PermissionError, audio.AudioError) as e:
-                return self.plain(getattr(e, "status", 403 if isinstance(e, PermissionError) else 400), str(e))
-            except OSError:
+            except (ValueError, FormatRefused, audio.AudioError) as e:
+                return self.plain(getattr(e, "status", 403 if isinstance(e, FormatRefused) else 400), str(e))
+            except OSError:   # (a locked or unreadable file: its message names the path, so never echo it)
                 return self.plain(503, "audio unavailable; try again shortly")
         mid = self.headers.get("X-Strata-Mount", "")
         host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
@@ -546,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.command != "HEAD":
                     self.wfile.write(msg)
                 return
-            except PermissionError as e:
+            except FormatRefused as e:
                 return self.plain(403, str(e))
             except audio.AudioError as e:
                 return self.plain(e.status, str(e))
@@ -769,7 +752,7 @@ class Handler(BaseHTTPRequestHandler):
         else, so it must never be stored at the edge; the card URL carries the file version and is cached for good."""
         import audiocard
         import cards
-        if self.headers.get("X-Strata-Warm") == "1":  # Corium drawing ahead of time: never on a busy machine
+        if self.headers.get("X-Strata-Warm") == "1":  # Theriac drawing ahead of time: never on a busy machine
             cpu = cpu_percent()
             if cpu is not None and cpu > 70:
                 return self.plain(503, "busy, try later")

@@ -9,7 +9,7 @@ previews were all 404.
 Part 1 needs nothing installed. In throwaway instances it checks that a set-up without stacked drives gets exactly
 the config it had, where the drive pick sits in the config and which steps follow it, and what the URL tester says.
 
-Part 2 starts a real Caddy on the generated config, in front of a stub Corium Transform, and asks for files on each
+Part 2 starts a real Caddy on the generated config, in front of a stub Theriac Transform, and asks for files on each
 drive, on both hostnames, with link modifiers and as a link-preview crawler. Without a Caddy (STRATA_CADDY, or caddy
 on the PATH) it is skipped.
 """
@@ -58,7 +58,7 @@ for body in json.loads(sys.argv[1]):
     rules.save_mount("dev", body)
 db = core.connect()
 with open(os.path.join(core.HOME, "generated", "cdn.caddy"), "w", encoding="utf-8", newline="\\n") as f:
-    f.write(rules.render(db))  # also without a save (the plain instance): the config as Corium would write it
+    f.write(rules.render(db))  # also without a save (the plain instance): the config as Theriac would write it
 db.close()
 out = {"ids": {m["name"]: m["id"] for m in core.mounts(refresh=True)}, "urls": {}}
 for u in json.loads(sys.argv[2]):
@@ -171,7 +171,7 @@ def part1(root):
 
 
 class Transform(http.server.BaseHTTPRequestHandler):
-    """Stub Corium Transform: says which drive Caddy asked it for."""
+    """Stub Theriac Transform: says which drive Caddy asked it for."""
 
     def do_GET(self):
         body = ("transform mount=%s embed=%s" % (self.headers.get("X-Strata-Mount"), self.headers.get("X-Strata-Embed") or "")).encode()

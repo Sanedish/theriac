@@ -161,7 +161,7 @@ def vulnerabilities(items):
         return {"checked": time.time(), "packages": [], "findings": []}
     queries = [{"package": {"name": p["name"], "ecosystem": "PyPI"}, "version": p["version"]} for p in selected]
     req = urllib.request.Request("https://api.osv.dev/v1/querybatch", data=json.dumps({"queries": queries}).encode(),
-                                 headers={"Content-Type": "application/json", "User-Agent": "Corium-security-check"})
+                                 headers={"Content-Type": "application/json", "User-Agent": "Theriac-security-check"})
     with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as response:
         raw = response.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:

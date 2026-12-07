@@ -1,5 +1,5 @@
 'use strict';
-/* Corium administration views: system health, log explorer, source IDE and staff access control. */
+/* Theriac administration views: system health, log explorer, source IDE and staff access control. */
 (() => {
   const A = D.admin = {
     system: null, logSource: 'runtime', logViews: {},
@@ -39,7 +39,7 @@
     const counts = Object.entries(c).map(([k, v]) => `<div class="sys-count"><span>${esc(k.replaceAll('_', ' '))}</span><b>${fmt.n(v)}</b></div>`).join('');
     const big = (k, v, sub, title) => `<div${title ? ` title="${esc(title)}"` : ''}><div class="cap">${esc(k)}</div><div class="val">${esc(v)}</div><div class="small dim ell">${esc(sub)}</div></div>`;
     return `<div class="sys-page">
-      <div class="tbar"><span class="small dim">${esc(s.instance?.name || 'Corium')} · PID ${esc(s.pid)} · Python ${esc(s.python)}</span><div class="grow"></div><button class="pill" data-act="sysRefresh">${icon('refresh-cw', 'sm')}Refresh</button></div>
+      <div class="tbar"><span class="small dim">${esc(s.instance?.name || 'Theriac')} · PID ${esc(s.pid)} · Python ${esc(s.python)}</span><div class="grow"></div><button class="pill" data-act="sysRefresh">${icon('refresh-cw', 'sm')}Refresh</button></div>
       <div class="kpis">${big('Database', fmt.bytes(s.db?.size), fmt.n(s.db?.rows) + ' requests')}${big('Running', fmt.dur(Date.now() / 1000 - s.started), 'since the last start')}${big('Runtime log', fmt.bytes(r.bytes), r.path ? r.path.split(/[\\/]/).pop() : 'not created yet', r.path)}</div>
       <div class="sys-grid"><section class="panel sys-panel"><div class="ph"><h5>${icon('activity')} Service health</h5><span class="small dim">local listeners</span></div><div class="sys-services">${services || '<div class="empty">No local services are configured.</div>'}</div></section>
         <section class="panel sys-panel"><div class="ph"><h5>${icon('database')} Stored records</h5><span class="small dim">live table counts</span></div><div class="sys-counts">${counts}</div></section>
@@ -58,7 +58,7 @@
   }
   function usagePanel() {
     const u = A.usage;
-    const heading = '<div class="ph"><h5>' + icon('chart-bar') + ' Corium Pulse</h5><span class="small dim">opt-in usage statistics</span></div>';
+    const heading = '<div class="ph"><h5>' + icon('chart-bar') + ' Theriac Pulse</h5><span class="small dim">opt-in usage statistics</span></div>';
     if (!u || u.error) return `<section class="panel sys-panel usage-settings">${heading}<p class="small dim">${esc(u?.error || 'Loading reporting preferences…')}</p></section>`;
     const submitted = usageSubmitted(), last = u.last || {};
     const state = u.blocked_by ? `Off (${u.blocked_by} is set)` : u.active ? 'On' : u.enabled ? 'Paused · Check the collector and reporting credentials' : 'Off';
@@ -68,7 +68,7 @@
         <dt>Collector endpoint</dt><dd><code>${esc(u.endpoint || 'Unavailable')}</code></dd>
         <dt>Last submission</dt><dd>${submitted ? esc(stamp(submitted.ts)) : 'No successful submission recorded'}</dd>
         <dt>Latest attempt</dt><dd>${esc(outcome)}</dd></dl>
-      <p class="small dim">Corium Pulse sends one aggregate report a day to the collector above, linked by a random installation ID. Nothing is sent until you opt in.</p>
+      <p class="small dim">Theriac Pulse sends one aggregate report a day to the collector above, linked by a random installation ID. Nothing is sent until you opt in.</p>
       ${u.doc ? `<p class="small"><a class="link" href="${esc(u.doc)}" target="_blank" rel="noopener">Report fields and retention</a></p>` : ''}
       <div class="admin-actions">
         <button class="btn btn-secondary" data-act="usagePreview">Preview report</button>
@@ -83,10 +83,10 @@
     return u?.last_submitted || (u?.last?.ok && u.last_report ? { ts: u.last.ts, report: u.last_report } : null);
   }
   function showUsageConsent(returning = false) {
-    const title = 'Help us improve Corium!';
+    const title = 'Help us improve Theriac!';
     openSheet('', title + ' :)', `
-      <button type="button" class="icbtn usage-close" data-act="sheetClose" aria-label="Close the Corium Pulse prompt" title="Close">${icon('x', 'sm')}</button>
-      <p>Corium Pulse shares a small, daily report about your Corium installation to help us identify issues and decide what to improve.</p>
+      <button type="button" class="icbtn usage-close" data-act="sheetClose" aria-label="Close the Theriac Pulse prompt" title="Close">${icon('x', 'sm')}</button>
+      <p>Theriac Pulse shares a small, daily report about your Theriac installation to help us identify issues and decide what to improve.</p>
       <div class="usage-scope">
         <section><h5>What’s included?</h5><ul><li>System specifications</li><li>Resource utilization</li><li>Feature usage</li><li>Aggregate file and traffic statistics</li></ul></section>
         <section><h5>What’s excluded?</h5><ul><li>IP addresses in reports</li><li>Domains and file paths</li><li>Individual visitor records</li><li>Names and file contents</li></ul></section>
@@ -143,7 +143,7 @@
     return `<div class="usage-report-grid">
       <div class="usage-report-column">
         ${usageSection('Installation', [
-          ['Corium version', corium.version], ['Python version', corium.python],
+          ['Theriac version', corium.version], ['Python version', corium.python],
           ['Installation age', age > 730 ? 'Over 730 days' : units(age, age === 1 ? ' day' : ' days'), 'Reported bucket'],
           ['Operating system', [machine.family, machine.release].filter(Boolean).join(' ') || null], ['Architecture', machine.arch],
           ['CPU threads', machine.cpu_threads > 128 ? 'Over 128' : machine.cpu_threads, 'Reported bucket'],
@@ -179,7 +179,7 @@
   }
   function showUsageReport(report, from, sentAt) {
     const subtitle = sentAt ? 'Submitted · ' + stamp(sentAt) : '(this report is generated locally and is not shared!)';
-    const credential = report.id ? 'The deletion credential is hidden here.' : 'Corium assigns the installation ID when you opt in.';
+    const credential = report.id ? 'The deletion credential is hidden here.' : 'Theriac assigns the installation ID when you opt in.';
     openSheet('', sentAt ? 'Last submitted report' : 'I needed a header please exscuse me thank u sir :m_salute:', `
       <p>${esc(subtitle)}</p>
       <p class="usage-note">A random installation ID links submissions. ${esc(credential)}</p>
@@ -225,11 +225,11 @@
     const packages = (h.packages || []).map(p => `<tr><td>${extLink(p.source, p.name)}<br><small>${esc(p.purpose)}</small></td><td>${esc(p.version || 'Missing')}</td><td>${p.minimum ? esc(p.minimum) + '+' : 'Unknown'}<br><small>${esc(p.minimum_status)}</small></td><td>${esc(p.kind)}<br><small>${esc(p.location || 'Not installed')}</small></td></tr>`).join('');
     const externals = (h.externals || []).map(p => `<li>${esc(p.name)} · ${esc(p.version || p.path || 'version not checked')} · ${esc(p.kind)}</li>`).join('');
     return `<section class="panel sys-panel"><div class="ph"><h5>${icon('shield-check')} Security & updates</h5><span class="small dim">administrator controls</span></div>
-      <p><b>Corium ${esc([h.version || '–', h.release_name].filter(Boolean).join(' · '))}</b> · ${h.update ? `${esc(h.update.tag)} available` : release.comparable ? 'No newer release reported' : 'Release status unknown'}${release.ts ? ` · checked ${esc(stamp(release.ts))}` : ''}</p>
+      <p><b>Theriac ${esc([h.version || '–', h.release_name].filter(Boolean).join(' · '))}</b> · ${h.update ? `${esc(h.update.tag)} available` : release.comparable ? 'No newer release reported' : 'Release status unknown'}${release.ts ? ` · checked ${esc(stamp(release.ts))}` : ''}</p>
       <p class="small dim">GitHub repository: ${esc(h.update_repo || 'checks disabled')}. ${release.url ? `${extLink(release.url, 'Release notes and downloads')}.` : ''} The release check does not authenticate artifacts; in-app self-update is unavailable.</p>
       <div class="admin-actions">${action('healthRelease', 'Check GitHub releases')}${action('healthVulnerabilities', 'Check known vulnerabilities')}${action('healthIntegrity', 'Compare file baseline')}</div>
       <p><b>Vulnerabilities:</b> ${v.checked ? `OSV checked ${esc(stamp(v.checked))}${v.stale ? ' · results are stale because package versions changed' : ''} · ${(v.findings || []).length} advisories${v.incomplete?.length ? ` · incomplete results for ${esc(v.incomplete.join(', '))}; consult OSV directly` : ''}` : 'Not checked'}</p>
-      <p class="small dim"><a href="/api/system/health" download="corium-system-diagnostics.json">Download diagnostic report</a> · includes component versions, local paths and scan results; review before sharing.</p>
+      <p class="small dim"><a href="/api/system/health" download="theriac-system-diagnostics.json">Download diagnostic report</a> · includes component versions, local paths and scan results; review before sharing.</p>
       <p class="small dim">The optional OSV check sends the names and installed versions of these Python packages to api.osv.dev. It does not check other components or guarantee safety. Package versions and compatibility with newer releases are not independently verified.</p>
       ${findings ? `<ul>${findings}</ul>` : ''}
       <p><b>File comparison:</b> ${esc(i.status || 'Not checked')}${i.checked_at ? ` · ${esc(stamp(i.checked_at))}` : ''}${i.checked != null ? ` · ${esc(i.checked)} files read` : ''}</p>
@@ -250,7 +250,7 @@
     const upUrl = INST.update ? safeUrl(INST.update.url) : '';
     return `<section class="panel sys-panel"><div class="ph"><h5>${icon('server')} Versions</h5><span class="small dim">this instance</span></div>
       <div class="kv" style="padding:4px 0 0">
-        <span>Corium</span><span>${esc([INST.version || '–', INST.release_name].filter(Boolean).join(' · '))}${INST.update ? `, ${upUrl ? `<a href="${esc(upUrl)}" target="_blank" rel="noopener noreferrer">${esc(INST.update.tag)} available</a>` : esc(INST.update.tag + ' available')}` : ''}</span>
+        <span>Theriac</span><span>${esc([INST.version || '–', INST.release_name].filter(Boolean).join(' · '))}${INST.update ? `, ${upUrl ? `<a href="${esc(upUrl)}" target="_blank" rel="noopener noreferrer">${esc(INST.update.tag)} available</a>` : esc(INST.update.tag + ' available')}` : ''}</span>
         <span>Site</span><span>${esc(INST.name || '–')}, instance ${esc(INST.id || '–')}</span>
         <span>Caddy</span><span>${esc(c.version || '–')}, ${c.up ? 'up ' + esc(fmt.dur(c.uptime)) : 'unreachable'}</span>
         <span>cloudflared</span><span>${esc(t.version || '–')}, ${t.up ? t.ha + '/4 links, up ' + esc(fmt.dur(t.uptime)) : 'unreachable'}</span>
@@ -312,7 +312,7 @@
     if (!source && state.error) body = `<div class="empty" role="status">${esc(state.error)}</div>`;
     else if (!source) body = `<div class="empty" role="status">Loading ${esc(tabs.find(([id]) => id === A.logSource)[1].toLowerCase())}…</div>`;
     else if (A.logSource === 'runtime') {
-      meta = `${source.path || 'Corium process log'} · newest ${fmt.n(source.lines?.length)} lines${source.truncated ? ' · older rotated lines omitted' : ''}`;
+      meta = `${source.path || 'Theriac process log'} · newest ${fmt.n(source.lines?.length)} lines${source.truncated ? ' · older rotated lines omitted' : ''}`;
       body = `<pre class="runtime-log">${(source.lines || []).map(esc).join('\n') || 'No process log lines match this filter.'}</pre>`;
     } else if (A.logSource === 'activity') {
       meta = `Append-only · ${fmt.n(source.rows?.length)} shown${source.append_only ? ' · deletion disabled' : ''}`;
@@ -355,11 +355,7 @@
       render(true);
     } catch (e) { A.accountsError = e.message; render(true); }
   }
-  async function busy(name, fn) {
-    if (A.busy) return; // one account action at a time: no double submissions
-    A.busy = name; render(true);
-    try { await fn(); } catch (e) { note(e.message, { err: true }); } finally { A.busy = ''; render(true); }
-  }
+  const busy = (name, fn) => exclusive(A, name, fn); // one account action at a time: no double submissions
   const btn = (act, label, o = {}) => `<button class="btn ${o.primary ? 'btn-primary' : 'btn-secondary'} ${o.danger ? 'danger' : ''} ${o.small ? 'sm' : ''}" data-act="${act}"${o.arg != null ? ` data-arg="${esc(o.arg)}"` : ''}${A.busy || o.disabled ? ' disabled' : ''}${o.title ? ` title="${esc(o.title)}"` : ''}>${o.icon ? icon(o.icon, 'sm') : ''}<span>${A.busy === act ? 'Working…' : esc(label)}</span></button>`;
   const fileDrives = () => (A.accounts.drives?.served || []).filter((x) => x.kind === 'files'); // zones live on file drives only
 
@@ -416,7 +412,7 @@
   function permissionSection(sel) {
     if (sel.role === 'root') {
       return `<section class="panel acct-sec"><div class="acct-sec-head"><div><div class="cap">Role &amp; permissions</div><h5 class="ic-inline">${icon('user')}<span>Owner</span></h5></div></div>
-        <p class="acct-note">Hmm.. what does "Owner" mean?... This acount can: manage accounts, edit Corium’s code and sign-in e-mail + sender, upload, delete, rename, create/delete users, edit origin settings, edit cloudflare settings, expose and take down services, and everything else CORIUM is capable of.</p></section>`;
+        <p class="acct-note">Hmm.. what does "Owner" mean?... This acount can: manage accounts, edit Theriac’s code and sign-in e-mail + sender, upload, delete, rename, create/delete users, edit origin settings, edit cloudflare settings, expose and take down services, and everything else THERIAC is capable of.</p></section>`;
     }
     const d = draftFor(sel), dirty = draftDirty(sel), isAdmin = d.preset === 'admin';
     const perms = A.accounts.permissions || [], groups = A.accounts.groups || {};
@@ -642,9 +638,9 @@
     if (!A.ide.tree && !A.ide.error) loadIdeTree();
     if (A.ide.editor) rememberIdeDraft();
     const write = has('code.write'), path = A.ide.path;
-    const state = A.ide.error ? `<div class="empty">${esc(A.ide.error)}</div>` : !A.ide.tree ? loading('Indexing Corium source files', { source: 'workspace directory tree', detail: 'Listing Python, JavaScript, CSS and HTML files in IDE scope' }) : treeMarkup() || '<div class="empty">No source files are in the IDE scope.</div>';
-    const editor = A.ide.loading ? loading('Opening source file', { source: 'source disk read', detail: 'Reading file contents and language mode for ' + (path || 'selection') }) : path ? `<div class="ide-filebar"><div><b>${esc(path)}</b><small>${esc(A.ide.mode || 'text')} · ${write ? 'editable' : 'read only'}</small></div><span id="ide-state" class="ide-state"></span><button id="ide-save" class="btn btn-primary" data-act="ideSave" ${write ? '' : 'disabled'}>${icon('save', 'sm')} Save <kbd>Ctrl S</kbd></button><button class="btn btn-secondary" data-act="ideReload">Reload</button></div><div id="ide-editor" class="ide-editor-host"></div>` : `<div class="ide-welcome">${icon('code', 'xl')}<h4>Select a source file</h4><p>Edit Corium’s own source files.</p><p>${write ? 'Every save keeps a backup first.' : 'This account can only read the source.'}</p></div>`;
-    return `<div class="admin-page ide-page"><div class="tbar"><span class="small dim">Source changes apply to every Corium instance using this shared code folder.</span><div class="ide-head-actions"><button class="btn btn-secondary" data-act="ideRefresh">${icon('refresh-cw', 'sm')} Refresh tree</button>${write ? '<span class="admin-callout inline">Write access is local-network-only</span>' : ''}</div></div>
+    const state = A.ide.error ? `<div class="empty">${esc(A.ide.error)}</div>` : !A.ide.tree ? loading('Indexing Theriac source files', { source: 'workspace directory tree', detail: 'Listing Python, JavaScript, CSS and HTML files in IDE scope' }) : treeMarkup() || '<div class="empty">No source files are in the IDE scope.</div>';
+    const editor = A.ide.loading ? loading('Opening source file', { source: 'source disk read', detail: 'Reading file contents and language mode for ' + (path || 'selection') }) : path ? `<div class="ide-filebar"><div><b>${esc(path)}</b><small>${esc(A.ide.mode || 'text')} · ${write ? 'editable' : 'read only'}</small></div><span id="ide-state" class="ide-state"></span><button id="ide-save" class="btn btn-primary" data-act="ideSave" ${write ? '' : 'disabled'}>${icon('save', 'sm')} Save <kbd>Ctrl S</kbd></button><button class="btn btn-secondary" data-act="ideReload">Reload</button></div><div id="ide-editor" class="ide-editor-host"></div>` : `<div class="ide-welcome">${icon('code', 'xl')}<h4>Select a source file</h4><p>Edit Theriac’s own source files.</p><p>${write ? 'Every save keeps a backup first.' : 'This account can only read the source.'}</p></div>`;
+    return `<div class="admin-page ide-page"><div class="tbar"><span class="small dim">Source changes apply to every Theriac instance using this shared code folder.</span><div class="ide-head-actions"><button class="btn btn-secondary" data-act="ideRefresh">${icon('refresh-cw', 'sm')} Refresh tree</button>${write ? '<span class="admin-callout inline">Write access is local-network-only</span>' : ''}</div></div>
       <div class="ide-workspace"><aside class="ide-sidebar"><div class="ide-tree-head">${icon('folder-tree', 'sm')} Source files</div><input class="input" id="ide-search" placeholder="Filter files…" value="${esc(A.ide.search)}"><div class="ide-tree">${state}</div></aside><section class="ide-main">${editor}</section></div></div>`;
   }
 
@@ -742,12 +738,12 @@
       if (A.usageBusy) return;
       A.usageBusy = true;
       try {
-        if (action === 'delete' && !(await ask({ kicker: 'Corium Pulse', title: 'Delete submitted statistics?', danger: true, ok: 'Delete statistics',
+        if (action === 'delete' && !(await ask({ kicker: 'Theriac Pulse', title: 'Delete submitted statistics?', danger: true, ok: 'Delete statistics',
           text: 'This disables reporting and asks the configured collector to erase reports associated with this installation ID.' }))) return;
         A.usage = await post('/api/usage', { action });
         if (D.me) D.me.usage_ask = false;
         closeSheet();
-        note(A.usage.warning || { enable: 'Corium Pulse on', disable: 'Corium Pulse off', delete: 'Sent data deleted', dismiss: 'Corium Pulse off' }[action],
+        note(A.usage.warning || { enable: 'Theriac Pulse on', disable: 'Theriac Pulse off', delete: 'Sent data deleted', dismiss: 'Theriac Pulse off' }[action],
           A.usage.warning ? { err: true } : undefined);
         render(true);
       } catch (e) { note(e.message, { err: true }); }
@@ -758,7 +754,7 @@
     async automationPause(id) { await saveAutomationDestination(id, true); },
     async automationRetry(id) {
       if (A.automationBusy) return;
-      if (!await ask({ kicker: 'Retry alert delivery', title: 'Retry this failed delivery?', ok: 'Retry', text: 'Corium will try this destination again. If a previous request was accepted before it failed, the recipient may see a duplicate.' })) return;
+      if (!await ask({ kicker: 'Retry alert delivery', title: 'Retry this failed delivery?', ok: 'Retry', text: 'Theriac will try this destination again. If a previous request was accepted before it failed, the recipient may see a duplicate.' })) return;
       A.automationBusy = true; render(true);
       try { A.automation = await post('/api/automation/retry', { id }); note('Delivery queued for retry'); }
       catch (e) { note(e.message, { err: true }); }
@@ -775,14 +771,14 @@
       const file = el.files && el.files[0];
       if (!file) return;
       const ok = await ask({ kicker: 'Restore backup', title: 'Replace this instance’s data with ' + file.name + '?', danger: true, ok: 'Restore',
-        text: 'Accounts, drives, rules, links and statistics are replaced, and the settings in the backup are applied. Keys and passwords on this machine stay. Everyone is signed out, you too: sign in again with the restored accounts, then restart Corium.' });
+        text: 'Accounts, drives, rules, links and statistics are replaced, and the settings in the backup are applied. Keys and passwords on this machine stay. Everyone is signed out, you too: sign in again with the restored accounts, then restart Theriac.' });
       if (!ok) { el.value = ''; return; }
       A.restoreBusy = true; render(true);
       try {
         const r = await fetch('/api/backup/restore', { method: 'POST', body: file, credentials: 'same-origin', headers: { 'X-Strata': '1', 'Content-Type': 'application/zip' } });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'Restore failed (' + r.status + ')');
-        note('Backup restored. Sign in again, then restart Corium to finish.');
+        note('Backup restored. Sign in again, then restart Theriac to finish.');
         if (j.signin) setTimeout(() => { location.href = '/login'; }, 2500);
       } catch (e) { note('Couldn’t restore: ' + e.message, { err: true }); } finally { A.restoreBusy = false; el.value = ''; render(true); }
     },

@@ -1,4 +1,4 @@
-"""Corium Media Worker - background scans, deferred image encodes and WebM transcodes (DESIGN.md section 7).
+"""Theriac Media Worker - background scans, deferred image encodes and WebM transcodes (DESIGN.md section 7).
 
 Started by media_bridge.Supervisor (pythonw, BELOW_NORMAL priority); `--once` drains the claimable jobs and exits
 (tests, manual backfills). Why it looks like this:
@@ -749,6 +749,18 @@ class Worker:
                                kind=kind, fmt=fmt, spec=spec, file=None, bytes=out_bytes, src_bytes=st.st_size,
                                secs=round(secs, 3), beneficial=0, reason=reason)
 
+    def _encode_judged(self, j, st, fmt, conf):
+        """An encode of this very source with the same video settings was already found not worth it, under another
+        variant key (the metadata token differs per host): an audio fix need not repeat it."""
+        base = video.spec(fmt, conf)
+        try:
+            rows = self.store.variants_for(j["mount"], j["path"])
+        except Exception:
+            return False
+        return any(r.get("kind") == "vid" and not r.get("beneficial") and r.get("fmt") == fmt and r.get("bytes")
+                   and r.get("src_size") == st.st_size and r.get("src_mtime") == st.st_mtime
+                   and (r.get("spec") == base or str(r.get("spec") or "").startswith(base + ":")) for r in rows)
+
     def _cached(self, key):
         row = self.store.variant(key)
         return bool(row) and (not row.get("beneficial") or self.cache.exists(row.get("file")))
@@ -995,7 +1007,10 @@ class Worker:
         )
         spec = jp.get("spec") or (video.spec(fmt, conf) + ((":m=" + mtok) if mtok else ""))
         key = self.cache.key(j["mount"], j["path"], st.st_size, st.st_mtime, spec)
-        if self._cached(key):
+        prior = self.store.variant(key)
+        # video.audio_fix turned on after this source was left as it is: look at its audio once
+        recheck = video.needs_audio_recheck(prior, conf)
+        if self._cached(key) and not recheck:
             self._finish(run, {"cached": True})
             return
         t0 = time.monotonic()
@@ -1006,19 +1021,28 @@ class Worker:
             if not avail.get("ok"):
                 raise video.VideoError("tool_missing", avail.get("error") or "ffmpeg missing")
             info = video.probe(full, conf)
-            reason = video.skip_reason(info, conf, fmt)
-            if reason:
-                self._not_beneficial(key, j, st, spec, "vid")
-                self._finish(run, {"variant": "orig", "reason": reason})
+            fix = video.audio_fix_needed(info, conf)
+            reason = video.skip_reason(info, conf, fmt, fix=fix)
+            if reason or (recheck and not fix):
+                reason = reason or (prior or {}).get("reason")
+                self._not_beneficial(key, j, st, spec, "vid", reason=video.decision_reason(reason, conf))
+                self._finish(run, {"variant": "orig", "reason": (reason or "not_beneficial").split(video.AUDIO_CHECKED)[0]})
                 return
+            # Audio-only fix (video copied, audio converted) for a source whose video needs no encode: one skip_reason
+            # passes over, or one whose encode was already judged not worth it. Everything else encodes as usual.
+            audio_only = fix and video.copyable(info, fmt) and (recheck or bool(video.skip_reason(info, conf, fmt))
+                                                                or self._encode_judged(j, st, fmt, conf))
             # the job runs where its plan needs it: a free GPU slot (a video slot claimed with one) or the CPU slot
-            here = self._place(run, self._targets(avail, vc))
+            here = self._place(run, [("cpu", 1, None)] if audio_only else self._targets(avail, vc))
             if here is None:
                 if not run.lost:
                     self._requeue(run)
                 return
-            plan = video.plan(info, conf, dict(avail, devices=[here[1]]) if here[1] else avail, fmt,
-                              meta_policy=policy, stamp=stamp)
+            if audio_only:
+                plan = video.audio_plan(info, conf, fmt, meta_policy=policy, stamp=stamp)
+            else:
+                plan = video.plan(info, conf, dict(avail, devices=[here[1]]) if here[1] else avail, fmt,
+                                  meta_policy=policy, stamp=stamp, fix=fix)
             tmp = self.cache.tmp_path("." + fmt)
             r = video.transcode(full, tmp, plan, conf)
             kind = video.result_kind(r)
@@ -1052,7 +1076,7 @@ class Worker:
                 self.events.emit("video.gpu_fallback", "warning", j["mount"], j["path"], device=failed,
                                  error=err[-200:], next=here[0], **({"reason": "session_limit"} if full_only else {}))
                 nxt = dict(nxt, devices=[here[1]]) if here[1] else dict(avail, codec=sw_fallback, devices=[])
-                plan = video.plan(info, conf, nxt, fmt, meta_policy=policy, stamp=stamp)
+                plan = video.plan(info, conf, nxt, fmt, meta_policy=policy, stamp=stamp, fix=fix)
                 r = video.transcode(full, tmp, plan, conf)
                 kind = video.result_kind(r)
             if kind:
@@ -1060,11 +1084,23 @@ class Worker:
             if not os.path.isfile(tmp):
                 raise video.VideoError("encode_error", "ffmpeg produced no output")
             out = os.path.getsize(tmp)
+            if fix and plan.get("codec") != "copy" and video.copyable(info, fmt) and not video.beneficial(st.st_size, out, conf):
+                # the encode did not pay off, but the audio still has to play: keep the source's video instead
+                plan = video.audio_plan(info, conf, fmt, meta_policy=policy, stamp=stamp)
+                r = video.transcode(full, tmp, plan, conf)
+                kind = video.result_kind(r)
+                if kind:
+                    raise video.VideoError(kind, ((r.err or "").strip() if r is not None else "")[-300:])
+                if not os.path.isfile(tmp):
+                    raise video.VideoError("encode_error", "ffmpeg produced no output")
+                out = os.path.getsize(tmp)
             secs = time.monotonic() - t0
             if run.lost:
                 return
-            if not video.beneficial(st.st_size, out, conf):
-                self._not_beneficial(key, j, st, spec, "vid", fmt=fmt, out_bytes=out, secs=secs)
+            # with unplayable source audio a variant is worth keeping whatever its size
+            if not fix and not video.beneficial(st.st_size, out, conf):
+                self._not_beneficial(key, j, st, spec, "vid", fmt=fmt, out_bytes=out, secs=secs,
+                                     reason=video.decision_reason("not_beneficial", conf))
                 self._finish(run, {"variant": "orig", "reason": "not_beneficial", "bytes": out,
                                    "src_bytes": st.st_size, "secs": round(secs, 1)})
                 return
@@ -1074,7 +1110,8 @@ class Worker:
                                    secs=round(secs, 3), beneficial=1)
             self._finish(run, {"variant": fmt, "file": rel, "bytes": out, "src_bytes": st.st_size,
                                "secs": round(secs, 1), "codec": plan.get("codec"), "device": plan.get("device"),
-                               "decode": plan.get("decoded")})
+                               "decode": plan.get("decoded"), "audio": plan.get("audio"),
+                               **({"audio_fix": True} if fix else {})})
         except video.VideoError as e:
             if e.kind == "tool_missing":   # no retry until the tools change (store.NO_RETRY / retry_failed)
                 self.events.emit_every(TOOLS_EVERY, "tool.missing", "warning", key="ffmpeg", tool="ffmpeg",
@@ -1083,7 +1120,8 @@ class Worker:
             # decision for a hardware initialization failure; retry_failed should be able to recover.
             hardware_failure = e.kind == "encode_error" and plan is not None and plan.get("codec") in video.HW_CODECS
             if self._fail(run, str(e), e.kind) == "failed" and e.kind in ("probe_error", "encode_error") and not hardware_failure:
-                self._not_beneficial(key, j, st, spec, "vid", secs=time.monotonic() - t0)
+                self._not_beneficial(key, j, st, spec, "vid", secs=time.monotonic() - t0,
+                                     reason=video.decision_reason(e.kind, conf))
         finally:
             if tmp:
                 _rm(tmp)
@@ -1270,7 +1308,7 @@ class Worker:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="worker.py", description="Corium Media background worker (DESIGN.md 7)")
+    ap = argparse.ArgumentParser(prog="worker.py", description="Theriac Media background worker (DESIGN.md 7)")
     ap.add_argument("--config", help="media.json to use (default: %s)" % config.CONF_PATH)
     ap.add_argument("--once", action="store_true", help="drain the claimable jobs, then exit")
     ap.add_argument("--lanes", default="scan,encode,video",

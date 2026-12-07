@@ -1,7 +1,7 @@
 """Bot protection with Anubis (https://anubis.techaro.lol, https://github.com/TecharoHQ/anubis, MIT licence).
 
-Anubis makes a browser solve a small proof-of-work puzzle before it gets a page, which slows scrapers down. Corium
-does not bundle it. The dashboard's Challenger page can fetch the release Corium was tested with from github.com (one
+Anubis makes a browser solve a small proof-of-work puzzle before it gets a page, which slows scrapers down. Theriac
+does not bundle it. The dashboard's Challenger page can fetch the release Theriac was tested with from github.com (one
 click, checked against the SHA-256 GitHub publishes for that file), register it as a start-up task and switch it on.
 Nothing here runs until someone clicks, and with `anubis.enabled` false (the default) the generated Caddy config is
 unchanged.
@@ -40,8 +40,18 @@ import zipfile
 import core
 from core import CFG
 
-# the release Corium is tested with (tests/anubis_test.py); a newer one is a one-line change here
+# the release Theriac is tested with (tests/anubis_test.py). Its files' SHA-256 are pinned here because the program
+# then runs as SYSTEM at boot: a digest read from the same GitHub release we download from would vouch for a swapped
+# asset too. Bumping TESTED means updating these in the same commit.
 TESTED = "1.28.2"
+PINNED = {
+    "anubis-1.28.2-windows-amd64.zip": "21f03c35b376efdb6e5b36274340e644464d0622201d59a73b34d8e135f4498f",
+    "anubis-1.28.2-windows-arm64.zip": "892c2b346995a3840871d4383c82ef0bf75cf950f23cbff6299b4174533f479f",
+    "anubis-1.28.2-linux-amd64.tar.gz": "69fa671d5438e4f54a50128228cf8c901611fea0ef5b25ad33f8514d8d24fe13",
+    "anubis-1.28.2-linux-arm64.tar.gz": "4e56246817a1155fb275972d17dff9bd1a8a4ad2aad5aaa09b6a0b9fc7c812d6",
+    "anubis-1.28.2-linux-riscv64.tar.gz": "728cc4737d367cdc6d22a60783f0ae15acde0590e8341324b9a7d71ee868bc19",
+    "anubis-1.28.2-linux-ppc64le.tar.gz": "dd58af20deb2b7be109998309d623982b9b3c72594f1ae9581de126c9810d4e1",
+}
 RELEASE_API = "https://api.github.com/repos/TecharoHQ/anubis/releases/tags/v" + TESTED
 DOWNLOAD_HOSTS = ("github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 MAX_DOWNLOAD = 100 << 20
@@ -52,7 +62,7 @@ AUTO_RULE_NAME = "Automatic bot challenge"
 LOOPBACK_RE = re.compile(r"^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]|localhost):(\d{4,5})$")
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Anubis' shipped lists (anubis docs: configuration/import). Not (data)/meta/default-config.yaml as a whole: it also holds
-# GeoIP/ASN rules that need a GeoIP database Corium does not set up.
+# GeoIP/ASN rules that need a GeoIP database Theriac does not set up.
 DEFAULT_IMPORTS = ("(data)/bots/_deny-pathological.yaml", "(data)/meta/ai-block-aggressive.yaml",
                    "(data)/crawlers/_allow-good.yaml", "(data)/common/keep-internet-working.yaml")
 
@@ -62,7 +72,7 @@ class BotError(Exception):
 
 
 def port_offset():
-    """Corium's own port against the default 8090: the second instance (8190) gets Anubis on 9023 and so on."""
+    """Theriac's own port against the default 8090: the second instance (8190) gets Anubis on 9023 and so on."""
     try:
         return int(str(CFG["listen"]).rsplit(":", 1)[1]) - 8090
     except (ValueError, IndexError):
@@ -113,7 +123,7 @@ def under_attack():
 
 
 def auto_rule(db):
-    """The challenge rule Corium manages for the one-switch experience (None if the user deleted it)."""
+    """The challenge rule Theriac manages for the one-switch experience (None if the user deleted it)."""
     import rules  # rules.py imports anubis at module level, so keep this local (same as ensure_auto_rule)
     for r in rules.load(db)["rules"]:
         if r.get("name") == AUTO_RULE_NAME and r["action"] == "challenge":
@@ -184,7 +194,7 @@ class Pinned(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         u = urllib.parse.urlsplit(newurl)
         if u.scheme != "https" or u.hostname not in DOWNLOAD_HOSTS:
-            raise BotError("The download was sent to %s, which Corium doesn't trust" % u.hostname)
+            raise BotError("The download was sent to %s, which Theriac doesn't trust" % u.hostname)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -192,7 +202,7 @@ def fetch(url):
     u = urllib.parse.urlsplit(url)
     if u.scheme != "https" or u.hostname not in DOWNLOAD_HOSTS:
         raise BotError("Refusing to fetch " + url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Corium", "Accept": "application/vnd.github+json, */*"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Theriac", "Accept": "application/vnd.github+json, */*"})
     try:
         return urllib.request.build_opener(Pinned).open(req, timeout=30)
     except urllib.error.HTTPError as e:
@@ -202,9 +212,9 @@ def fetch(url):
 
 
 def install(user=""):
-    """Download the tested release, check it against GitHub's SHA-256 for the file, and unpack only anubis(.exe) and its
-    licence into <home>/.private/anubis/. Nothing else from the archive is written. GitHub vouches for both the file
-    and its checksum: this catches a damaged or swapped download, not a compromised release."""
+    """Download the tested release, check it against the SHA-256 pinned in PINNED (and GitHub's own digest, which
+    must agree), and unpack only anubis(.exe) and its licence into <home>/.private/anubis/. Nothing else from the
+    archive is written. A release asset replaced on GitHub after it was pinned is refused."""
     if not BUSY.acquire(blocking=False):
         raise BotError("Another Anubis install or set-up is running")
     try:
@@ -220,9 +230,13 @@ def install_locked(user):
     asset = next((a for a in rel.get("assets", []) if a.get("name") == name), None)
     if not asset:
         raise BotError("Release %s has no file called %s" % (TESTED, name))
-    want = str(asset.get("digest") or "")
-    if not want.startswith("sha256:") or not 0 < int(asset.get("size") or 0) <= MAX_DOWNLOAD:
-        raise BotError("GitHub gave no checksum (or an odd size) for %s; not installing it" % name)
+    if name not in PINNED:
+        raise BotError("Theriac has no pinned checksum for %s; install Anubis yourself and set its path under Settings" % name)
+    want = "sha256:" + PINNED[name]
+    if not 0 < int(asset.get("size") or 0) <= MAX_DOWNLOAD:
+        raise BotError("GitHub gave an odd size for %s; not installing it" % name)
+    if not hmac.compare_digest(str(asset.get("digest") or ""), want):  # caught before anything is downloaded
+        raise BotError("GitHub's checksum for %s is missing or differs from the one Theriac pinned; not installing it" % name)
     out = program_dir()
     os.makedirs(out, exist_ok=True)
     sha, got = hashlib.sha256(), 0
@@ -239,7 +253,7 @@ def install_locked(user):
                 sha.update(chunk)
                 f.write(chunk)
         if not hmac.compare_digest("sha256:" + sha.hexdigest(), want):
-            raise BotError("The downloaded file does not match GitHub's checksum; nothing was installed")
+            raise BotError("The downloaded file does not match the pinned checksum; nothing was installed")
         exe = unpack(tmp, out)
     finally:
         try:
@@ -271,7 +285,7 @@ def unpack(archive, out):
                 if key in want and m.isreg() and m.size <= MAX_DOWNLOAD:
                     found[key] = t.extractfile(m).read()
     if len(found) < 2:
-        raise BotError("The archive doesn't hold the files Corium expects (%s, doc/LICENSE)" % exe_key)
+        raise BotError("The archive doesn't hold the files Theriac expects (%s, doc/LICENSE)" % exe_key)
     for key, data in found.items():
         dest = os.path.join(out, want[key])
         with open(dest + ".new", "wb") as f:
@@ -289,7 +303,7 @@ def unpack(archive, out):
 
 def policy_text():
     s = settings()
-    out = ["# Generated by Corium (instance %s) - do not edit by hand: use Settings > Bot protection." %
+    out = ["# Generated by Theriac (instance %s) - do not edit by hand: use Settings > Bot protection." %
            re.sub(r"[\r\n]", " ", core.HOME),
            "# Caddy decides which requests are sent here (Serving > rules > challenge); this file decides what Anubis does with them.",
            "bots:"]
@@ -503,7 +517,7 @@ def counts(metrics):
 
 
 def install_task(user=""):
-    """Registers Anubis to start with the PC (Task Scheduler / systemd), as the other Corium services do, and starts it."""
+    """Registers Anubis to start with the PC (Task Scheduler / systemd), as the other Theriac services do, and starts it."""
     import setup
     s = settings()
     if not s["exe"]:
@@ -555,7 +569,7 @@ def stop(user=""):
     name = task_name()
     guard_down()
     if CFG["instance"].get("dry_run") or not task_installed():
-        raise BotError("No start-up task for this instance, so there is nothing for Corium to stop.")
+        raise BotError("No start-up task for this instance, so there is nothing for Theriac to stop.")
     if setup.WIN:
         p = subprocess.run(["schtasks", "/End", "/TN", name], capture_output=True, text=True, errors="replace", creationflags=NOWIN, timeout=30)
     else:

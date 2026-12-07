@@ -14,8 +14,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from testenv import BASE, HOSTPORT, PORT  # noqa: E402,F401
 
-BASE, DB, FILES = "http://127.0.0.1:8190", sys.argv[1], sys.argv[2]
+DB, FILES = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vendor"))
 COOKIE = "dev_strata_session"
 assert "scratchpad" in DB.replace("\\", "/"), "dev databases only"

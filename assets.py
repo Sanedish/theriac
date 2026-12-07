@@ -1,4 +1,4 @@
-"""On-the-fly minification, bundling, compression, ETags and brand icon resizing for Corium's UI.
+"""On-the-fly minification, bundling, compression, ETags and brand icon resizing for Theriac's UI.
 
 Source files under static/ stay human-readable for the built-in Web IDE and git diffs; HTTP serving goes
 through this module with an mtime+size-keyed in-memory cache so edits on disk take effect immediately.

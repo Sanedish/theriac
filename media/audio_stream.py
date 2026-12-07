@@ -563,7 +563,7 @@ def playlist(path, query):
 
 
 def prewarm(read_config):
-    """Static mode prepares the configured profile in the background, including files added outside Corium."""
+    """Static mode prepares the configured profile in the background, including files added outside Theriac."""
     while True:
         c = read_config()
         opt = c.get("transcoding") or DEFAULTS

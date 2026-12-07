@@ -1,10 +1,10 @@
-# Strata Telemetry site: source, build, deploy
+# Theriac Telemetry site: source, build, deploy
 
 ```
 telemetry.py        the service (127.0.0.1:8082): serves ../static, sets every security header (SECURITY_HEADERS)
 static/             what the service serves (written by deploy.ps1, do not edit by hand)
 site/src/           the page layout, charts and self-hosted fonts
-../static/          shared Corium styles, palettes and theme initialization (at the repository root)
+../static/          shared Theriac styles, palettes and theme initialization (at the repository root)
 site/build.py       src -> dist: content-hashed file names + Subresource Integrity + manifest.json
 site/deploy.ps1     build, back up, install, restart the service, verify, roll back on failure
 site/dev/serve.py   local test server (same headers, recorded API data, stress modes)
@@ -27,7 +27,7 @@ To roll back by hand: copy `telemetry.py` and `static\` from a backup folder ove
 
 ## Why it looks like this
 
-In Corium, open **Settings › Branding** and select **Publish my current appearance** under **Public stats page appearance**.
+In Theriac, open **Settings › Branding** and select **Publish my current appearance** under **Public stats page appearance**.
 Save the form to share the current theme, interface style, palette, accent, typeface, density, corners and built-in background.
 Auto theme follows the visitor's system. Use **Use site defaults** to return to Classic, Auto and the instance accent.
 The dashboard and telemetry services need this version to use the published settings. After that, changes apply on refresh

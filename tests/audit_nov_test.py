@@ -4,6 +4,7 @@ Each test names the finding it guards (see docs/security-audit-2026-11-06.md). R
 everything lives in a throwaway home.
 """
 import io
+import json
 import lzma
 import os
 import pathlib
@@ -25,6 +26,7 @@ import auth  # noqa: E402
 import compress  # noqa: E402
 import core  # noqa: E402
 import files  # noqa: E402
+import mailtpl  # noqa: E402
 import network  # noqa: E402
 import rules  # noqa: E402
 import strata  # noqa: E402
@@ -103,6 +105,41 @@ class ErrorTemplateTests(unittest.TestCase):
                 page = f.read()
             self.assertNotIn("{{", page, name)
             self.assertIn('timing("reason")', page, name)
+
+    def test_bundled_pages_fetch_nothing_from_other_sites(self):
+        """O-07: every visitor of a shipped error page would send IP, user agent and Referer to whatever host the
+        page loads from. Links are fine (only a click follows them); script-loaded or CSS URLs are not."""
+        import re
+        for name in ("403.html", "404.html", "502.html"):
+            with open(os.path.join(core.ROOT, "static", "errors", name), encoding="utf-8") as f:
+                page = re.sub(r'href="https://[^"]*"', "", f.read())
+            self.assertNotRegex(page, r"(?i)(https?:)?//[a-z0-9.-]+\.[a-z]{2,}", name)
+
+
+class InternalHeaderTests(unittest.TestCase):
+    """Dec 2026 internal-header-strip-*: Transform, Media, the gate and the templates trust X-Strata-* request headers.
+    The strip used to be rendered by Theriac Media only, so with Media off (the default) a client's own
+    X-Strata-Edge-Cache reached Transform and came back as Cloudflare-CDN-Cache-Control on a no-edge drive."""
+
+    def test_strip_is_first_in_route_with_media_off(self):
+        self.assertFalse(core.CFG["media"].get("enabled"))
+        root = tempfile.mkdtemp(dir=HOME.name)
+        db = core.connect()
+        try:
+            with db:
+                mid = db.execute("INSERT INTO mount(name,kind,path,prefix,hosts,cache,edge_cache,precompress,browse,"
+                                 "transforms,enabled,note,sort) VALUES('H','files',?,'/','[\"h.example\"]',"
+                                 "'private, no-cache','',0,0,1,1,'',0)", [root.replace("\\", "/")]).lastrowid
+            text = rules.render(db)
+        finally:
+            with db:
+                db.execute("DELETE FROM mount WHERE id=?", [mid])
+            db.close()
+        lines = [l.strip() for l in text.splitlines()]
+        self.assertEqual(lines[lines.index("route {") + 1], "request_header -X-Strata-*")
+        # the transform proxy of this no-edge drive sets no Edge-Cache, so only the strip keeps a client's copy out
+        self.assertIn("reverse_proxy @tf%d_1 %s {" % (mid, core.CFG["transform_listen"]), text)
+        self.assertNotIn("header_up X-Strata-Edge-Cache", text)
 
 
 class TunnelIngressTests(unittest.TestCase):
@@ -210,6 +247,7 @@ class StorageTests(unittest.TestCase):
         batch = "20261106-120001-abcd"
         (self.root / files.TRASH / batch / "album").mkdir(parents=True)
         (self.root / files.TRASH / batch / "album" / "a.jpg").write_bytes(b"x")
+        (self.root / files.TRASH / batch / ".manifest.json").write_text(json.dumps({"items": [{"path": "/album", "dir": True}]}))
         with mock.patch.object(files, "sync_bin"), mock.patch.object(files, "purge_targets", side_effect=lambda m, t: t):
             r = files.trash_delete(1, [{"batch": batch, "path": "/album"}])
         self.assertEqual(r["purge"], [("/album", True)])
@@ -357,6 +395,49 @@ class MailBudgetTests(unittest.TestCase):
                 a.send_to(["o@example.com"], "s", "t", "h")
             a.send_to(["u@example.com"], "code", "t", "h", kind="code")  # still delivered
         self.assertEqual(smtp.call_count, 3)
+
+
+class ApiErrorTextTests(unittest.TestCase):
+    """Dec 2026 media audit, transform-oserror-disclosure: an unexpected API error no longer hands the member the
+    exception text (absolute paths, SQL); it gets a reference that finds the traceback in the log."""
+
+    def test_internal_error_is_generic(self):
+        class Stub:
+            def json(self, body, code):
+                return body, code
+        logged = []
+        try:
+            raise OSError(13, "Permission denied", r"P:\storage\private\x.db")
+        except OSError as e:
+            with mock.patch.object(strata, "log", logged.append):
+                body, code = strata.Handler.fail(Stub(), e)
+        self.assertEqual(code, 500)
+        self.assertNotIn("storage", body["error"])
+        ref = body["error"].rsplit(" ", 1)[-1].rstrip(")")
+        self.assertTrue(any(ref in line and "storage" in line for line in logged))
+
+
+class MailLinkTests(unittest.TestCase):
+    """A sign-in code e-mail is sent before anyone is signed in: its dashboard link never comes from the Host header."""
+
+    def base(self, host, configured=""):
+        h = strata.Handler.__new__(strata.Handler)
+        h.headers, h.client_address = {"Host": host}, ("127.0.0.1", 50000)
+        with mock.patch.object(core, "dashboard_url", return_value=configured):
+            return h.mail_base()
+
+    def test_foreign_host_is_not_a_link(self):
+        base = self.base("evil.example")
+        self.assertEqual(base["dashboard"], "")
+        with mock.patch.object(core, "dashboard_url", return_value=""):
+            m = mailtpl.build("login_code", {"code": "123456", "user": "u", "email": "u@example.com", "minutes": "10",
+                                             "ip": "203.0.113.9"}, base)
+        self.assertNotIn("evil.example", m["html"] + m["text"])
+
+    def test_configured_or_loopback(self):
+        self.assertEqual(self.base("evil.example", "https://admin.example.com")["dashboard"], "https://admin.example.com")
+        self.assertEqual(self.base("localhost:8090")["dashboard"], "http://localhost:8090")
+        self.assertEqual(self.base("127.0.0.1:8090")["dashboard"], "http://127.0.0.1:8090")
 
 
 if __name__ == "__main__":

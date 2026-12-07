@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corium Media - the hot path on 127.0.0.1:8084 (media/DESIGN.md sections 2, 4.2, 4.3, 5, 6.1, 6.3, 7.6, 8, 14).
+"""Theriac Media - the hot path on 127.0.0.1:8084 (media/DESIGN.md sections 2, 4.2, 4.3, 5, 6.1, 6.3, 7.6, 8, 14).
 
 Caddy (media_rules.py) sends it, always from loopback:
   GET /_scan                        forward_auth gate: 200 (+ X-Strata-Lane: throttle) | 403 held | 503 pending
@@ -60,7 +60,7 @@ import video
 import video_stream
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from media_transcode import DEFAULTS as TRANSCODING, IMAGE_OUTPUTS, Limit, quality, requested_format
+from media_transcode import DEFAULTS as TRANSCODING, IMAGE_OUTPUTS, FormatRefused, Limit, quality, requested_format
 
 VERSION = "1.0"
 PROC = "media"
@@ -959,6 +959,8 @@ class Service:
         ?h ?fit ?fm ?q keep transform.py's exact legacy semantics."""
         q = ctx.q
         fm, v = (q.get("fm") or "").lower(), (q.get("_v") or "").lower()
+        if "transco" in q and config.ext_of(ctx.rel) in config.VIDEO_EXT:
+            return self.video_transco(ctx)
         if fm == "webm":
             return self.video_variant(ctx, "webm", explicit=True)
         if v in video.FORMATS and not ctx.bypass:
@@ -1010,10 +1012,10 @@ class Service:
         g = self.gate_check(ctx)
         if g:
             return g
-        ctx.negotiated = True
+        ext = config.ext_of(ctx.rel)
+        ctx.negotiated = ext not in config.VIDEO_EXT   # a video's forward is the same for every client
         if ctx.bypass:
             return self.bypass_orig(ctx)
-        ext = config.ext_of(ctx.rel)
         width = None
         if ctx.q.get("w"):
             if ext not in config.TRANSFORMABLE:
@@ -1022,7 +1024,12 @@ class Service:
                 width = self.width_rung(ctx)
             except ValueError as e:
                 return ("text", 400, str(e))
-        # a video only gets here from Caddy's video matcher (redirect mode): its WebM / MP4, once there is one
+        if ext in config.VIDEO_EXT and not width:
+            # a query-less video from Caddy's @nvid matcher (video.favor_compressed): forward to its compressed
+            # version, which answers ?_v=orig itself while there is none
+            want = video.effective_format(ctx.conf)
+            self.count("negotiate.transco_" + want)
+            return ("redirect", want, False, urllib.parse.urlencode([("transco", want)]))
         want = (video.effective_format(ctx.conf) if ext in config.VIDEO_EXT and not width else
                 negotiate_format(accept) if ext in config.NEGOTIABLE or width else "orig")
         if want == "avif" and video.prefer_webp_images(ctx.conf) and parse_accept(accept).get("image/webp", 0) > 0:
@@ -1430,6 +1437,21 @@ class Service:
                                                  "fmt": fmt, "bytes": len(data), "src_bytes": ctx.st.st_size,
                                                  "etag": etag})
 
+    def video_transco(self, ctx):
+        """?transco=<format>: the compressed version of a video (what favor_compressed forwards a bare URL to).
+        The configured format's variant when it is ready, else 302 ?_v=orig (queued meanwhile); ?transco= naming
+        another format, or none, is sent to the configured one. ?nocompress next to it wins: the original."""
+        if ctx.bypass:
+            return self.gate_check(ctx) or self.bypass_orig(ctx)
+        want = (ctx.q.get("transco") or "").strip().lower()
+        eff = video.effective_format(ctx.conf)
+        if want != eff:
+            if want and want not in video.FORMATS:
+                return ("text", 400, "transco must be %s for videos" % " or ".join(video.FORMATS))
+            keep = [(k, v) for k, v in ctx.q.items() if k != "transco"]
+            return ("redirect", eff, False, urllib.parse.urlencode(keep + [("transco", eff)]))
+        return self.video_variant(ctx, eff, explicit=True)
+
     def video_variant(self, ctx, fmt, explicit):
         """_v=webm|mp4 / fm=webm: a ready, beneficial variant -> accel; otherwise queue it (only the configured
         video.format is ever built) and 302 ?_v=orig - never the original's bytes under the variant URL: a playback
@@ -1457,13 +1479,19 @@ class Service:
         except Exception as e:
             self.fail("store", e)
             row = None
+        vc = video.video_conf(ctx.conf)
+        eff_fmt = video.effective_format(ctx.conf)
         if row and not row.get("beneficial"):
+            if vc["enabled"] and fmt == eff_fmt and video.needs_audio_recheck(row, ctx.conf):
+                # decided before video.audio_fix was on: the worker checks the audio once (a probe, or an audio fix)
+                vpar = {"want": fmt, "spec": vspec, "audio_check": 1}
+                if mtok and ctx.host:
+                    vpar["host"] = ctx.host
+                self.enqueue("video", ctx.mid, ctx.rel, ctx.st, vpar, 60)
             return ("redirect", "orig", False)       # decided: the original stays the only copy
         if row and row.get("file") and self.cache.exists(row["file"]):
             self.cache.touch(key)
             return ("accel", row["file"], fmt, "hit")
-        vc = video.video_conf(ctx.conf)
-        eff_fmt = video.effective_format(ctx.conf)
         if not explicit and fmt == "webm" and eff_fmt == "mp4":
             return ("redirect", "mp4", False)
         if vc["enabled"] and fmt == eff_fmt:
@@ -1737,7 +1765,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 q["fm"] = requested_format(q, c.get("transcoding") or TRANSCODING, IMAGE_OUTPUTS)
                 q["q"] = str(quality(q, 82, {"low": 65, "medium": 82, "high": 92}, range(1, 101)))
-            except PermissionError as e:
+            except FormatRefused as e:
                 return self.text(403, str(e))
             except ValueError as e:
                 return self.text(400, str(e))
@@ -2081,7 +2109,7 @@ def make_server(listen, svc):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Corium Media hot path (media/DESIGN.md)")
+    ap = argparse.ArgumentParser(description="Theriac Media hot path (media/DESIGN.md)")
     ap.add_argument("--config", help="media.json (default: %s)" % config.CONF_PATH)
     ap.add_argument("--listen", help="host:port (default: the config's listen)")
     args = ap.parse_args(argv)

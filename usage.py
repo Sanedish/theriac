@@ -1,6 +1,6 @@
-"""Corium Pulse: opt-in usage statistics, aggregate numbers about how Corium is used.
+"""Theriac Pulse: opt-in usage statistics, aggregate numbers about how Theriac is used.
 
-Off unless the owner says yes (setup.py asks, Health › System › Corium Pulse can change it at any time). docs/USAGE-STATISTICS.md
+Off unless the owner says yes (setup.py asks, Health › System › Theriac Pulse can change it at any time). docs/USAGE-STATISTICS.md
 lists every field, why it is collected and what happens to it. In short:
 
   * once a day, one HTTPS POST of the JSON built by `build()` to `usage.endpoint`. Nothing else, nothing in between.
@@ -11,7 +11,7 @@ lists every field, why it is collected and what happens to it. In short:
   * reports share a random installation id made when usage statistics are switched on. Switching off with "delete"
     asks the configured collector to erase the reports stored under that id
     and forgets the id; switching on again starts a new one.
-  * DO_NOT_TRACK=1 or CORIUM_NO_USAGE=1 in the environment turns it off for good, whatever the setting says.
+  * DO_NOT_TRACK=1 or THERIAC_NO_USAGE=1 in the environment turns it off for good, whatever the setting says.
 
     python usage.py --home <instance home> --show     print the report exactly as it would be sent, send nothing
 """
@@ -44,8 +44,8 @@ SIZE_EDGES = [(100 << 10, "<100KB"), (1 << 20, "<1MB"), (10 << 20, "<10MB"), (10
 # ---------------------------------------------------------------- consent state
 
 def env_blocked():
-    """DO_NOT_TRACK (consoledonottrack.com) or CORIUM_NO_USAGE: off, and the dashboard says why."""
-    for name in ("DO_NOT_TRACK", "CORIUM_NO_USAGE"):
+    """Return the active usage-report opt-out, including the legacy Corium setting."""
+    for name in ("DO_NOT_TRACK", "THERIAC_NO_USAGE", "CORIUM_NO_USAGE"):
         if str(os.environ.get(name, "")).strip().lower() in ("1", "true", "yes", "on"):
             return name
     return ""
@@ -213,7 +213,7 @@ def _count(db, sql, args=()):
 
 
 def _storage(db):
-    """Files Corium serves: how many, how big, which kinds (fixed category words only, never a name)."""
+    """Files Theriac serves: how many, how big, which kinds (fixed category words only, never a name)."""
     cats = {c: {"files": 0, "bytes": 0} for c in list(core.CATEGORIES) + ["other"]}
     sizes = {label: 0 for _, label in SIZE_EDGES}
     files = total = 0
@@ -243,7 +243,7 @@ def _storage(db):
 
 
 def _traffic(db, since):
-    """Requests Corium saw in the last 24 hours, from the hourly rollups: totals, file categories, status classes."""
+    """Requests Theriac saw in the last 24 hours, from the hourly rollups: totals, file categories, status classes."""
     import rollup
     out = {"requests": None, "bytes": None, "visitors": None}
     try:
@@ -278,7 +278,7 @@ def _traffic(db, since):
 
 
 def _features(db):
-    """Which parts of Corium are switched on: yes/no and counts, never their settings."""
+    """Which parts of Theriac are switched on: yes/no and counts, never their settings."""
     c = CFG
     al = c.get("alerts") or {}
     mounts = {}
@@ -350,7 +350,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def _post(url, body):
     data = json.dumps(body, separators=(",", ":")).encode()
     req = urllib.request.Request(url, data=data, method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "Corium/" + VERSION})
+                                 headers={"Content-Type": "application/json", "User-Agent": "Theriac/" + VERSION})
     try:
         with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as r:
             return {"ok": 200 <= r.status < 300, "status": r.status}
@@ -392,20 +392,20 @@ def _send(force):
     finally:
         db.close()
     if not res.get("ok"):
-        log("Corium Pulse: report not delivered (%s)" % res.get("error"))
+        log("Theriac Pulse: report not delivered (%s)" % res.get("error"))
     return res
 
 
 if __name__ == "__main__":
     import argparse
-    ap = argparse.ArgumentParser(description="Corium Pulse, opt-in usage statistics (see docs/USAGE-STATISTICS.md)")
+    ap = argparse.ArgumentParser(description="Theriac Pulse, opt-in usage statistics (see docs/USAGE-STATISTICS.md)")
     ap.add_argument("--home", help="instance home")
     ap.add_argument("--show", action="store_true", help="print the report as it would be sent; send nothing")
     a = ap.parse_args()
     if a.show:
         print(json.dumps(build(), indent=2))
         st = status()
-        print("\nCorium Pulse is %s%s" % ("ON" if st["active"] else "OFF",
+        print("\nTheriac Pulse is %s%s" % ("ON" if st["active"] else "OFF",
                                           " (%s is set)" % st["blocked_by"] if st["blocked_by"] else ""),
               file=sys.stderr)
     else:

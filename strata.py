@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Corium - CDN analytics, storage manager, serving control and precompression for Caddy + cloudflared.
+"""Theriac - CDN analytics, storage manager, serving control and precompression for Caddy + cloudflared.
 
 One code folder serves several sites; each runs as its own process with its own instance home (instance.py):
 
@@ -8,9 +8,9 @@ One code folder serves several sites; each runs as its own process with its own 
 
 Processes / ports per instance (everything here is loopback or LAN - never published), with the default ports:
     listen            127.0.0.1:8090  admin UI + API (login + optional TOTP)   <- Caddy exposes it to the LAN on :8091
-    feed_listen       127.0.0.1:8081  redacted feed for Corium Telemetry (loopback + bearer token, see feed.py)
-    transform_listen  127.0.0.1:8083  Corium Transform (transform/transform.py): resize / versions / signed links
-    telemetry.json    127.0.0.1:8082  Corium Telemetry (telemetry/telemetry.py): the public stats page
+    feed_listen       127.0.0.1:8081  redacted feed for Theriac Telemetry (loopback + bearer token, see feed.py)
+    transform_listen  127.0.0.1:8083  Theriac Transform (transform/transform.py): resize / versions / signed links
+    telemetry.json    127.0.0.1:8082  Theriac Telemetry (telemetry/telemetry.py): the public stats page
 
 Config: <home>/strata.json (see core.DEFAULTS). First run: `python setup.py`, or open /setup from this machine.
 """
@@ -58,6 +58,7 @@ import file_metadata
 import media_transcode
 import network
 import office
+import pathnames
 import rollup
 import rules
 import usage
@@ -72,7 +73,7 @@ except ModuleNotFoundError as e:
     local = None
 if local is not None and getattr(local, "__file__", None) is None:
     # a local/ folder without __init__.py imports as an empty namespace package (demo.py --dev leaves local/demo
-    # behind): that is no extension, and treating it as one stops Corium at start-up
+    # behind): that is no extension, and treating it as one stops Theriac at start-up
     local = None
 
 STATIC = os.path.join(core.ROOT, "static")
@@ -155,8 +156,26 @@ def _pending_email_fallback(pend):
 
 
 def trust_bind(acct):
-    """What a trusted browser stays bound to: a new owner password or a new authenticator app ends the trust."""
-    return "%s|%s" % (acct.get("password_hash") or "", CFG["auth"].get("totp_secret") or "")
+    """What a trusted browser stays bound to: a new owner password, a new authenticator app or a revocation of the
+    account's sessions ("sign out everywhere", disabling it) ends the trust."""
+    bind = "%s|%s" % (acct.get("password_hash") or "", CFG["auth"].get("totp_secret") or "")
+    gen = trust_generation(acct.get("user"))
+    return bind + "|%d" % gen if gen else bind  # browsers trusted before any revocation stay trusted
+
+
+def trust_generation(user, bump=False):
+    """How often `user`'s sessions were revoked (persisted: trusted browsers outlive a restart)."""
+    key = "trust_gen:" + str(user or "").lower()
+    db = core.connect()
+    try:
+        if not bump:
+            return int(core.get_meta(db, key, 0) or 0)
+        with db:
+            gen = int(core.get_meta(db, key, 0) or 0) + 1
+            core.set_meta(db, key, gen)
+        return gen
+    finally:
+        db.close()
 
 
 def setup_secret():
@@ -240,7 +259,7 @@ class DBSessions(auth.Sessions):
             if not row:
                 return None
             user, exp, ip, created, ttl = row
-            if self._refused(h, user, created):
+            if self._refused(h, user, created) or self.ends({"created": created, "ttl": ttl}) < time.time():
                 return None
             with self.lock:
                 s = {"user": user, "exp": exp, "ip": ip, "created": created, "ttl": ttl, "attempts": 0, "saved": exp}
@@ -285,6 +304,7 @@ class App:
     pending = auth.Sessions(0.1)  # half-authenticated logins waiting for the 2FA code (6 minutes)
     enrol = {}                    # user -> (secret, expires) while setting up 2FA
     limiter = auth.Limiter()
+    accounts_limiter = auth.Throttle()  # per user name, across addresses: guesses spread over many addresses slow down
     auth_gen = {}                 # user (lower case) -> revocation count since start (pending logins carry theirs)
     auth_lock = threading.RLock()  # revocations vs. issuing a session from a pending login
 
@@ -303,11 +323,13 @@ def pending_current(pend):
 
 
 def revoke_user(user):
-    """Sign `user` out everywhere and void what a sign-in in progress has: pending 2FA logins and e-mailed codes.
+    """Sign `user` out everywhere and void what a sign-in in progress has: pending 2FA logins, e-mailed codes and
+    browsers trusted to skip the 2FA step.
     Raises FileError(503) when the database keeps the sessions (they are refused meanwhile)."""
     with App.auth_lock:
         key = str(user or "").lower()
         App.auth_gen[key] = App.auth_gen.get(key, 0) + 1
+        trust_generation(user, bump=True)
         App.pending.drop_user(user)
         accounts.drop_codes(user)
         App.sessions.drop_user(user)
@@ -346,8 +368,8 @@ def instance_info():
         cdn = rules.preferred_host(rules.cdn_hosts(core.mounts())) if core.mounts() else ""
     except Exception:
         cdn = ""
-    return {"id": inst.get("id") or "", "name": inst.get("name") or CFG["cloudflare"].get("zone_name") or "Corium",
-            "brand": inst.get("brand") or "Corium", "login_text": inst.get("login_text") or "",
+    return {"id": inst.get("id") or "", "name": inst.get("name") or CFG["cloudflare"].get("zone_name") or "Theriac",
+            "brand": inst.get("brand") or "Theriac", "login_text": inst.get("login_text") or "",
             "accent": inst.get("accent") or "", "siblings": inst.get("siblings") or [],
             "zone": CFG["cloudflare"].get("zone_name") or "", "hosts": hosts,
             "cdn_host": cdn or next((h for h in hosts if h.startswith("cdn.")), hosts[0] if hosts else ""),
@@ -390,7 +412,7 @@ def local_assets():
 
 
 def brand_logo(cls, width, size):
-    """The logo beside the name: the site's own (Settings › Branding, <home>/brand.png), else Corium's bar mark
+    """The logo beside the name: the site's own (Settings › Branding, <home>/brand.png), else Theriac's bar mark
     (static/brand.svg) inline, so it takes the text colour and needs no background."""
     if os.path.isfile(core.home_path("brand.png")):
         v = assets.asset_versions(STATIC, core.HOME).get("brand.png", "1")
@@ -401,7 +423,7 @@ def brand_logo(cls, width, size):
 
 
 def favicon_links(vers):
-    """The browser icon: the site's own favicon.ico (Settings › Branding) alone, else Corium's bar mark on a transparent
+    """The browser icon: the site's own favicon.ico (Settings › Branding) alone, else Theriac's bar mark on a transparent
     background - favicon.svg (dark bars on light browser chrome, light ones on dark) with favicon.ico as the fallback."""
     ico = '<link rel="icon" href="/favicon.ico?v=%s" sizes="any">' % vers.get("favicon.ico", "1")
     if os.path.isfile(core.home_path("favicon.ico")):
@@ -430,7 +452,7 @@ def page_vars():
             "<!--LOCAL-->": local_assets(),
             "<!--LOGIN_APPEARANCE-->": login_appearance(),
             "<!--LOGIN_TEXT-->": '<p class="foot">%s</p>' % html.escape(info["login_text"]) if info["login_text"] else "",
-            "<!--VERSION-->": "Corium %s%s" % (version_label, ' · <a href="%s" target="_blank" rel="noopener">%s available</a>' % (
+            "<!--VERSION-->": "Theriac %s%s" % (version_label, ' · <a href="%s" target="_blank" rel="noopener">%s available</a>' % (
                 html.escape(info["update"]["url"]), html.escape(info["update"]["tag"])) if info["update"] else "")}
 
 
@@ -567,7 +589,7 @@ def metadata_settings():
     return {
         "settings": cur,
         "overrides": overrides,
-        "brand": (CFG.get("instance") or {}).get("brand") or "Corium",
+        "brand": (CFG.get("instance") or {}).get("brand") or "Theriac",
         "hosts": list((CFG.get("public") or {}).get("hosts") or []),
         "placeholders": list(file_metadata.PLACEHOLDERS),
         "standard_fields": list(file_metadata.STANDARD_FIELDS),
@@ -864,7 +886,7 @@ def num(b, key, lo, hi, cast=int, default=None):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Corium"
+    server_version = "Theriac"
     sys_version = ""
 
     def setup(self):
@@ -1358,6 +1380,8 @@ class Handler(BaseHTTPRequestHandler):
     def fail(self, e):
         if isinstance(e, files.FileError):
             return self.json(dict(getattr(e, "extra", None) or {}, error=str(e)), e.code)
+        if isinstance(e, auth.Busy):
+            return self.json({"error": str(e)}, 429)
         if isinstance(e, network.NetError):
             return self.json({"error": str(e)}, 400)
         if isinstance(e, (rules.ServeError, anubis.BotError)):
@@ -1370,8 +1394,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "bad request: %s" % e}, 400)
         if isinstance(e, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
             return None
-        log("api error:\n" + traceback.format_exc())
-        return self.json({"error": str(e)[:300]}, 500)
+        ref = secrets.token_hex(4)   # the details (paths, SQL) stay in the log; the member gets a way to find them
+        log("api error %s:\n%s" % (ref, traceback.format_exc()))
+        return self.json({"error": "internal error (log reference %s)" % ref}, 500)
 
     def secure(self):
         try:
@@ -1391,8 +1416,11 @@ class Handler(BaseHTTPRequestHandler):
         return ("https" if self.secure() else "http") + "://" + host
 
     def mail_base(self):
-        """Common e-mail template variables known only during a request: the dashboard's address."""
-        return {"dashboard": self.dashboard_base()}
+        """Common e-mail template variables known only during a request: the dashboard's address. Never taken from
+        an arbitrary Host header: sign-in codes are mailed before anyone is signed in, and a Host of the sender's
+        choosing would put their link into a genuine code e-mail. Without a configured URL only a loopback Host
+        counts; otherwise the templates leave the link out."""
+        return {"dashboard": self.dashboard_base() if core.dashboard_url() or self.loopback_host() else ""}
 
     def cookie(self, name, value, max_age, path="/"):
         return "%s=%s; Path=%s; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (
@@ -1434,6 +1462,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.user():
                 return self.redirect("/")
             msg = {"1": "Wrong username or password.", "locked": "Too many attempts. Try again in 15 minutes.",
+                   "slow": "Too many failed sign-ins for this account. Wait 30 seconds, then try again.",
+                   "busy": "Too many sign-ins at once. Try again in a moment.",
                    "expired": "That took too long. Sign in again.",
                    "local": "Sign in from the local network or use the configured HTTPS dashboard URL.",
                    "email": "Couldn't send your sign-in code. Ask the owner to check the e-mail setup.",
@@ -1441,7 +1471,7 @@ class Handler(BaseHTTPRequestHandler):
                    "signups_disabled": "Sign-ups are turned off on this site.",
                    "enrolled": "Account set up. Sign in with your new password.",
                    "owner": "Owner created. Sign in to continue.",
-                   "setup_local": "No owner yet. Open /setup in a browser on the machine Corium runs on, "
+                   "setup_local": "No owner yet. Open /setup in a browser on the machine Theriac runs on, "
                                   "or run python setup.py there.",
                    "acct_expired": "Your access has ended. Ask an administrator to extend it.",
                    "acct_network": "This account can't sign in from this network."}.get(q.get("e"))
@@ -1541,7 +1571,7 @@ class Handler(BaseHTTPRequestHandler):
             raise files.FileError(403, "folder traffic needs the 'Traffic statistics' capability")
         if path == "/api/avatar":
             return self.send_avatar(user, q)
-        if path.startswith("/api/media/"):  # Corium Media admin API (media_bridge, DESIGN 13.2)
+        if path.startswith("/api/media/"):  # Theriac Media admin API (media_bridge, DESIGN 13.2)
             r = media_bridge.api_get(user, path, q)
             return self.json(r) if r is not None else self.json({"error": "not found"}, 404)
         if path == "/api/live":
@@ -1767,7 +1797,7 @@ class Handler(BaseHTTPRequestHandler):
                               {"name": "Caddy", "kind": "system-managed", "path": CFG.get("caddy_exe") or "not configured"},
                               {"name": "cloudflared", "kind": "system-managed", "path": CFG.get("cloudflared_exe") or "not configured"},
                               {"name": "Anubis", "kind": "optional; managed separately", "version": anubis.VERSION if hasattr(anubis, "VERSION") else None},
-                              {"name": "CodeMirror", "kind": "bundled with Corium", "version": "5.65.21"},
+                              {"name": "CodeMirror", "kind": "bundled with Theriac", "version": "5.65.21"},
                               {"name": "GrapesJS", "kind": "optional editor; local pinned-file checks" if editor_installed
                                else "optional editor; not installed or failed file verification",
                                "version": design_studio.VERSION if editor_installed else None}]}
@@ -1790,13 +1820,13 @@ class Handler(BaseHTTPRequestHandler):
                 tele = json.load(f)
         except (OSError, ValueError):
             pass
-        procs = [{"name": "Corium admin", "addr": CFG["listen"], "up": True},
+        procs = [{"name": "Theriac admin", "addr": CFG["listen"], "up": True},
                  {"name": "Telemetry feed", "addr": CFG["feed_listen"], "up": up(CFG["feed_listen"])},
                  {"name": "Public stats page", "addr": tele.get("listen", ""), "up": up(tele.get("listen", ""))},
-                 {"name": "Corium Transform", "addr": CFG["transform_listen"], "up": up(CFG["transform_listen"])},
+                 {"name": "Theriac Transform", "addr": CFG["transform_listen"], "up": up(CFG["transform_listen"])},
                  {"name": "Service gate", "addr": CFG["gate_listen"], "up": up(CFG["gate_listen"])}]
         if CFG["media"].get("enabled"):
-            procs.append({"name": "Corium Media", "addr": CFG["media"]["listen"], "up": up(CFG["media"]["listen"])})
+            procs.append({"name": "Theriac Media", "addr": CFG["media"]["listen"], "up": up(CFG["media"]["listen"])})
         db = core.connect()
         try:
             try:
@@ -1834,7 +1864,7 @@ class Handler(BaseHTTPRequestHandler):
     def account_activity(self, user, q):
         if accounts.has(user, "audit.read"):
             return core.q_audit(q)
-        return core.q_audit(dict(q, user=user))
+        return core.q_audit(q, own=user)
 
     def dup_filter(self, user):
         """Scoped accounts only learn about duplicates that sit inside their own zones."""
@@ -2033,17 +2063,17 @@ class Handler(BaseHTTPRequestHandler):
     def ide_path(self, rel):
         rel = str(rel or "").replace("\\", "/").strip("/")
         parts = rel.split("/") if rel else []
-        if not parts or any(p in ("", ".", "..") or p.startswith(".") for p in parts):
-            raise files.FileError(400, "choose a source file inside the Corium code folder")
+        if not parts or any(p.startswith(".") or pathnames.bad_segment(p) for p in parts):
+            raise files.FileError(400, "choose a source file inside the Theriac code folder")
         if any(p.lower() in IDE_SKIP for p in parts) or os.path.splitext(parts[-1])[1].lower() not in IDE_EXTS:
             raise files.FileError(403, "this file is outside the web IDE scope")
         root = os.path.realpath(core.ROOT)
         full = os.path.realpath(os.path.join(root, *parts))
         try:
             if os.path.commonpath([root, full]) != root:
-                raise files.FileError(403, "path outside the Corium code folder")
+                raise files.FileError(403, "path outside the Theriac code folder")
         except ValueError:
-            raise files.FileError(403, "path outside the Corium code folder")
+            raise files.FileError(403, "path outside the Theriac code folder")
         return full, "/".join(parts)
 
     def ide_tree(self):
@@ -2180,7 +2210,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.close()
             gallery = any(rules.rule_matches(dict(r, patterns=rules.gallery_patterns(r["patterns"])), url_path.rstrip("/"))
                           for r in galleries)
-        if native or (is_dir and not gallery):  # crawlers never get a Corium card here
+        if native or (is_dir and not gallery):  # crawlers never get a Theriac card here
             if q.get("meta"):
                 return self.json({"native": native, "folder_without_gallery": is_dir and not gallery, "url_path": url_path})
             raise files.FileError(404, "no link preview here")
@@ -2430,7 +2460,7 @@ class Handler(BaseHTTPRequestHandler):
             App.compressor.reindex(mid, (p or "/").rsplit("/", 1)[0] or "/")
 
     def post_routes(self, user, ip, path, b):
-        if path.startswith("/api/media/"):  # Corium Media admin API (validates and audits itself)
+        if path.startswith("/api/media/"):  # Theriac Media admin API (validates and audits itself)
             return media_bridge.api_post(user, ip, path, b)
         A = lambda action, target, note="": core.audit(ip, user, action, target, note=note)
         if local and path in local.POST:
@@ -2519,9 +2549,7 @@ class Handler(BaseHTTPRequestHandler):
             A("account.avatar.remove", user)
             return {"removed": True}
         if path == "/api/account/email/begin":
-            acct = accounts.get(user) or {}
-            if not auth.verify_password(str(b.get("current") or ""), acct.get("password_hash") or ""):
-                raise files.FileError(400, "current password is incorrect")
+            self.recheck_password(user, ip, b.get("current"))
             email = str(b.get("email") or "").strip().lower()
             accounts.send_code(user, email, App.alerts, ip, "email-change", self.mail_base())
             return {"sent": True, "email": email}
@@ -2782,9 +2810,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "enable":
                 blocked = usage.env_blocked()
                 if blocked:
-                    raise files.FileError(409, "%s is set on this machine, so Corium Pulse stays off" % blocked)
+                    raise files.FileError(409, "%s is set on this machine, so Theriac Pulse stays off" % blocked)
                 if not usage.endpoint():
-                    raise files.FileError(409, "Configure an HTTPS Corium Pulse collector endpoint (usage.endpoint) before opting in")
+                    raise files.FileError(409, "Configure an HTTPS Theriac Pulse collector endpoint (usage.endpoint) before opting in")
                 usage.enable()
                 threading.Thread(target=usage.send, name="usage-report", daemon=True).start()
             elif action in ("disable", "delete"):
@@ -3097,6 +3125,8 @@ class Handler(BaseHTTPRequestHandler):
                                "user": str(sm.get("user") or "").strip()[:200],
                                # empty keeps the stored password, like the Resend key
                                "password": "" if not host else str(sm["password"])[:500] if sm.get("password") else old.get("password", "")}
+                if host and alerts.smtp_problem(upd["smtp"]):
+                    raise files.FileError(400, alerts.smtp_problem(upd["smtp"]))
             # the merged settings, so switching provider or clearing the SMTP host counts as removing e-mail too
             removes_mail = mail_configured() and not alerts.mail_ready(dict(CFG["alerts"], **upd))
             if removes_mail and not CFG["auth"].get("totp_secret"):
@@ -3107,7 +3137,7 @@ class Handler(BaseHTTPRequestHandler):
                 if any(not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", t) for t in to):
                     raise files.FileError(400, "invalid e-mail address")
                 upd["to"] = to[:10]
-            if "webhooks" in b:  # the owner's own LAN (a self-hosted ntfy) is a fine target, so no public-address check
+            if "webhooks" in b:  # public addresses only, checked when sending (files._pinned_opener), not here: DNS can change
                 new_hooks = [u.strip() for u in re.split(r"[\s,]+", str(b["webhooks"] or "")) if u.strip()]
                 if any(not re.match(r"^https?://[^\s/]+", u) or len(u) > 500 for u in new_hooks):
                     raise files.FileError(400, "webhooks must be http:// or https:// addresses")
@@ -3160,6 +3190,13 @@ class Handler(BaseHTTPRequestHandler):
             if not step:
                 App.limiter.fail(ip)
                 raise files.FileError(400, "code did not match - check the time on your phone")
+            # replacing an app takes the one it replaces, as turning it off does: a session alone (stolen, or a
+            # script in the page) must not swap the owner's second factor and void their recovery codes. Checked
+            # after the new code, so a recovery code isn't used up by a request that fails anyway.
+            if CFG["auth"].get("totp_secret") and not self.second_factor_ok(b.get("current")):
+                App.limiter.fail(ip)
+                raise files.FileError(400, "An authenticator app is already set up. Enter a code from it, or a "
+                                           "recovery code, to replace it.")
             codes, hashes = auth.recovery_codes()
             core.save_config({"auth": {"totp_secret": secret, "totp_last": step, "recovery": hashes}})
             App.enrol.pop(user, None)
@@ -3184,12 +3221,7 @@ class Handler(BaseHTTPRequestHandler):
             A("2fa-recovery-regenerated", user)
             return {"recovery": codes}
         if path == "/api/password":
-            if App.limiter.blocked(ip):
-                raise files.FileError(429, "Too many attempts. Try again in 15 minutes.")
-            acct = accounts.get(user) or {}
-            if not auth.verify_password(b.get("current", ""), acct.get("password_hash") or ""):
-                App.limiter.fail(ip)
-                raise files.FileError(400, "current password is wrong")
+            acct = self.recheck_password(user, ip, b.get("current"))
             new = b.get("new", "")
             if len(new) < 12:
                 raise files.FileError(400, "use at least 12 characters")
@@ -3442,6 +3474,20 @@ class Handler(BaseHTTPRequestHandler):
                     urls += files.urls_for(m, p)
         cloudflare.purge_async(urls[:6000])
 
+    def recheck_password(self, user, ip, password):
+        """The current password, asked again before a change to one's own account. It draws on the sign-in budgets
+        (per address and per user name), so a stolen session can't guess the password here instead. Returns the
+        account; raises FileError 429 / 400."""
+        name_key = str(user).lower()[:60]
+        if App.limiter.blocked(ip) or not App.accounts_limiter.allow(name_key):
+            raise files.FileError(429, "Too many attempts. Try again in 15 minutes.")
+        acct = accounts.get(user) or {}
+        if not auth.verify_password(str(password or ""), acct.get("password_hash") or ""):
+            App.limiter.fail(ip)
+            App.accounts_limiter.fail(name_key)
+            raise files.FileError(400, "current password is wrong")
+        return acct
+
     def second_factor_ok(self, code):
         with SETUP_LOCK:
             return self._second_factor_ok(code)
@@ -3560,14 +3606,28 @@ class Handler(BaseHTTPRequestHandler):
         username = str(form.get("user") or "").strip()
         password = form.get("password") or ""
         acct = accounts.get(username)
+        name_key = username.lower()[:60]  # unknown names are counted too, so the answer doesn't tell them apart
+        trusted = auth.cookie_value(self.headers.get("Cookie"), auth.TRUST_COOKIE)
+        # the owner's own trusted browser is never slowed: an attacker's guesses can't keep the owner out
+        if not (acct and trusted and auth.trust_ok(CFG["auth"].get("cookie_secret") or "", trusted, acct["user"],
+                                                   trust_bind(acct))) and not App.accounts_limiter.allow(name_key):
+            core.audit(ip, username[:60], "login", "", ok=False, note="slowed down: too many failures for this name")
+            return self.redirect("/login?e=slow")
         # run the KDF even for unknown / not yet activated accounts (same timing), but never against another
         # account's hash: falling back to root's hash let a password-less account sign in with root's password
         stored = (acct or {}).get("password_hash") or DUMMY_HASH
-        valid_password = auth.verify_password(password, stored) and stored is not DUMMY_HASH
+        try:
+            valid_password = auth.verify_password(password, stored) and stored is not DUMMY_HASH
+        except auth.Busy:
+            core.audit(ip, username[:60], "login", "", ok=False, note="busy")
+            return self.redirect("/login?e=busy")
         if not acct or not acct.get("enabled") or not valid_password:
             App.limiter.fail(ip)
+            n = App.accounts_limiter.fail(name_key)
             core.audit(ip, username[:60], "login", "", ok=False)
             App.alerts.login_failed(ip, username)
+            if n in (App.accounts_limiter.limit, 50, 200):
+                App.alerts.account_login_failed(username, n, App.accounts_limiter.spacing)
             time.sleep(0.5)
             return self.redirect("/login?e=1")
         username = acct["user"]  # account and session identities use the same spelling
@@ -3761,7 +3821,7 @@ class Housekeeping(threading.Thread):
             try:
                 usage.send()
             except Exception as e:
-                log("Corium Pulse report failed: %s" % e)
+                log("Theriac Pulse report failed: %s" % e)
             try:
                 rules.warm_previews()  # link-preview cards of popular files, drawn ahead of time (skipped when busy)
             except Exception:
@@ -3814,7 +3874,7 @@ def main():
     for t in (rollup.Worker(), core.Tailer(App.live), App.metrics, App.probes, core.Pruner(), App.compressor, rules.Scheduler(),
               cloudflare.EdgeSync(), cloudflare.Purger(), App.alerts, Housekeeping()):
         t.start()
-    media_bridge.start()  # Corium Media: supervisor, discovery, purges, alerts; no-op while media.enabled is off
+    media_bridge.start()  # Theriac Media: supervisor, discovery, purges, alerts; no-op while media.enabled is off
     feed.serve(App.live, App.metrics, App.probes)
     hooks.start(App.live, App.metrics, App.probes)  # the Discord live boards (hooks.py)
     with open(rules.CFG["caddyfile"], encoding="utf-8-sig") as f:
